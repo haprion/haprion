@@ -66,6 +66,7 @@ from haprion_ui.editor_flow import (
     way_back,
 )
 from haprion_ui.object_reading import read_object, served_as_written
+from haprion_ui.own_pages import LONGEST, own_page
 from haprion_ui.path_question import path_question
 from haprion_ui.pending import removal_takeovers
 from haprion_ui.reading import (
@@ -499,6 +500,24 @@ def review_count(request: Request, config: Config, session: AuthenticatedSession
     ).count
 
 
+def review_row(
+    request: Request, config: Config, session: AuthenticatedSession, cluster: str, name: str
+) -> protection_review.ReviewRow | None:
+    """One proxy as *Protection review* has it, for the editor that is opened at a gap."""
+
+    clusters, stored, unmanaged, _ = _review_page_inputs(request)
+    review = _review(
+        request, config, session, clusters=clusters, stored=stored, unmanaged=unmanaged
+    )
+    return protection_review.row_of(review, cluster, name)
+
+
+def _reviewed(request: Request, return_to: str) -> Response:
+    """Back to the page it was accepted or undone on."""
+
+    return RedirectResponse(own_page(request, return_to) or "/proxies/review", status_code=303)
+
+
 router = APIRouter()
 
 
@@ -649,6 +668,8 @@ def protection_review_accept(
     cluster: Annotated[str, Form(max_length=64)],
     name: Annotated[str, Form(max_length=256)],
     csrf_token: Annotated[str, Form(max_length=128)] = "",
+    return_to: Annotated[str, Form(max_length=LONGEST)] = "",
+    seen: Annotated[list[str] | None, Form(max_length=64)] = None,
 ) -> Response:
     config = config_of(request)
     gate = _review_write(request, csrf_token)
@@ -657,25 +678,29 @@ def protection_review_accept(
     clusters, stored, unmanaged, _ = _review_page_inputs(request)
     review = _review(request, config, gate, clusters=clusters, stored=stored, unmanaged=unmanaged)
     #
-    # Accepted with the marks the row has now, read again here rather than
-    # taken from the page: a mark that came since it was drawn is not one
-    # anybody looked at.
+    # Accepted with the marks the page showed that the row still has: one that
+    # came since it was drawn is not one anybody looked at, and is left open.
     #
-    keys = protection_review.row_keys(review, cluster, name)
-    if keys:
+    row = protection_review.row_of(review, cluster, name)
+    looked_at = [key for key in row.keys if key in (seen or ())] if row is not None else []
+    if row is not None and looked_at and row.state != "accepted":
         with request.app.state.pool.connection() as connection:
+            # Somebody else may have accepted more of them since: that stands.
+            before = db.review_state(connection)[0].get((cluster, name))
+            held = before.weaknesses if before is not None else frozenset()
+            looked_at = [key for key in row.keys if key in looked_at or key in held]
             db.accept_review(
-                connection, cluster=cluster, subject=name, weaknesses=keys, actor=gate.username
+                connection, cluster=cluster, subject=name, weaknesses=looked_at, actor=gate.username
             )
             db.record_audit_event(
                 connection,
                 actor=gate.username,
                 action="protection_review_accepted",
                 cluster=cluster,
-                detail={"cluster": cluster, "subject": name, "weaknesses": list(keys)},
+                detail={"cluster": cluster, "subject": name, "weaknesses": looked_at},
             )
             connection.commit()
-    return RedirectResponse("/proxies/review", status_code=303)
+    return _reviewed(request, return_to)
 
 
 @router.post("/proxies/review/undo")
@@ -684,6 +709,7 @@ def protection_review_undo(
     cluster: Annotated[str, Form(max_length=64)],
     name: Annotated[str, Form(max_length=256)],
     csrf_token: Annotated[str, Form(max_length=128)] = "",
+    return_to: Annotated[str, Form(max_length=LONGEST)] = "",
 ) -> Response:
     gate = _review_write(request, csrf_token)
     if not isinstance(gate, AuthenticatedSession):
@@ -698,7 +724,7 @@ def protection_review_undo(
                 detail={"cluster": cluster, "subject": name},
             )
         connection.commit()
-    return RedirectResponse("/proxies/review", status_code=303)
+    return _reviewed(request, return_to)
 
 
 @router.post("/proxies/review/view")

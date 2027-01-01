@@ -59,6 +59,8 @@
   let sifted = false;
   // Or another time, which what is open in the drawer turns to as well.
   let turned = false;
+  // Or it is no longer what the cable says, and could not be read anew yet.
+  let owed = false;
 
   //
   // *Next*, and the newest version could not be read: the answer says nothing
@@ -460,11 +462,11 @@
     news.delete(cluster);
     document.querySelector(`[data-panel-news-of="${CSS.escape(cluster)}"]`)?.remove();
     if (fresh && here) {
-      standing(() => {
+      turning(() => standing(() => {
         head(here, fresh);
         rows(here, fresh);
         if (latest) follow(latest);
-      });
+      }));
     }
     keep();
   };
@@ -482,7 +484,7 @@
     else if (chosen) latest = null;
     const placed = filtered ? (change) => change() : standing;
     placed(() => {
-      ["alarms", "count", "attention", "day", "notes", "tools", "back"].forEach((name) => swap(live(document, name), live(fresh, name)));
+      ["alarms", "count", "review", "attention", "day", "notes", "tools", "back"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
       const box = document.querySelector("[data-panel-racks]");
       const none = box.querySelector("[data-panel-none]");
@@ -588,9 +590,7 @@
         if (fresh.dataset.seconds) page().dataset.seconds = fresh.dataset.seconds;
         const [chosen, filtered] = [wished, sifted];
         wished = sifted = false;
-        apply(fresh, chosen, filtered);
-        if (turned) ui.turnDrawer(turnedTo);
-        turned = false;
+        turning(() => apply(fresh, chosen, filtered));
       })
       .catch((error) => {
         superseded = ui.superseded(error);
@@ -642,11 +642,52 @@
     to.searchParams.delete("of");
     if (time === "now") to.searchParams.delete("time");
     else to.searchParams.set("time", time);
-    const from = Array.from(document.querySelectorAll("[data-panel-rack] a[data-drawer], [data-panel-live=tools] a[data-drawer]")).find((link) => {
+    return { href: to.href, from: opens(to) };
+  };
+  // What opens the same part of the same proxy on the page as it is now.
+  const opens = ({ pathname, searchParams }) =>
+    Array.from(document.querySelectorAll("[data-panel-rack] a[data-drawer], [data-panel-live=tools] a[data-drawer]")).find((link) => {
       const there = new URL(link.href);
-      return there.pathname === to.pathname && there.searchParams.get("part") === to.searchParams.get("part");
+      return there.pathname === pathname && there.searchParams.get("part") === searchParams.get("part");
     });
-    return { href: to.href, from };
+
+  //
+  // What is read in the drawer is what the cable says, by itself too: where
+  // what runs is another version, and where *Show* has shown the newest rows.
+  // In *Next* a row that is held holds the drawer with it.
+  //
+  // What the page says of it, which is another when it is to be read again.
+  // Empty for a page that is of no version, and while nothing can be read.
+  //
+  const spoken = () => {
+    const open = ui.drawerShows();
+    const [, kind, cluster] = open?.pathname.match(/^\/(history|panel)\/([^/]+)\//) || [];
+    const rack = cluster && rackIn(document, cluster);
+    if (!rack || unread(rack)) return "";
+    if (kind === "history") return turnedTo(open)?.href || "";
+    const link = opens(open);
+    const version = isNext() ? "" : live(rack, "head").querySelector(".panel-source strong").textContent;
+    return [version, link ? link.href + link.className + link.title : rack.dataset.settings].join(" ");
+  };
+  // Where it has gone from the page, its own says so: it is asked with what was drawn.
+  const anew = (open) => {
+    if (open.pathname.startsWith("/history/")) return turnedTo(open);
+    const from = opens(open);
+    return { href: from ? from.href : open.href, from };
+  };
+  const turning = (change) => {
+    const before = spoken();
+    change();
+    const after = spoken();
+    if (turned) {
+      turned = owed = false;
+      ui.turnDrawer(turnedTo);
+    } else if (after && (owed || after !== before)) {
+      owed = false;
+      ui.turnDrawer(anew, true).then((done) => {
+        owed ||= !done;
+      });
+    }
   };
 
   const address = () => {

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
-from tests.panel_world import World
+from tests.panel_world import World, document
+from tests.test_login import configuration
 from tests.test_panel_back import earlier
 from tests.test_panel_browser import SITE, PanelBrowserCase
 
@@ -287,3 +289,84 @@ class StepsBack(PanelBrowserCase):
         self.answering = lambda path: (500, "no") if path.startswith("/history/") else None
         self.shut(page, "-2")
         self.assertEqual(len(self.gone), 1)
+
+    def read(self, page: Any, said: str, absent: str = "") -> str:
+        """The drawer once it says this by itself, and no longer that."""
+
+        page.wait_for_function(
+            "([said, absent]) => { const text = document.querySelector('.frame-drawer[open]')?.innerText;"
+            " return text && text.includes(said) && !(absent && text.includes(absent)); }",
+            arg=[said, absent],
+            timeout=3_000,
+        )
+        return str(page.locator(".frame-drawer").inner_text())
+
+    def reading(self, path: str, part: str = "access") -> Any:
+        """One part open in the drawer, where nothing can be changed and the cable leads to it."""
+
+        self.app = self.client(replace(configuration(), clusters=self.world.names))
+        self.sign_in(self.app)
+        page = self.open(path)
+        page.click(f"[data-panel-part={part}]")
+        page.wait_for_selector(".frame-drawer .panel-reading")
+        return page
+
+    def test_what_is_read_follows_what_runs_by_itself(self) -> None:
+        """The cable and the drawer say one thing, without the lever being touched."""
+
+        unset = "Everywhere"
+        self.alpha.versions[6]["shop"] = document("shop")
+        for time, runs, before, after in (
+            ("now", "v6", "office", unset),
+            ("-1", "v5", "Everywhere → office", "office → Everywhere"),
+        ):
+            with self.subTest(time=time):
+                self.nodes((5, True), (5, False))
+                page = self.reading(f"/panel/alpha/shop?time={time}")
+                self.read(page, before)
+                self.nodes((6, True), (6, False))
+                self.poll(page)
+                self.assertIn(runs, self.head(page))
+                said = self.read(page, after)
+                self.assertNotIn("have changed since", said)
+
+    def test_what_is_read_in_next_waits_for_show_as_the_row_does(self) -> None:
+        unset = "Everywhere"
+        page = self.reading("/panel/alpha/shop?time=next")
+        self.read(page, "office", unset)
+        self.alpha.publish("anna", shop=document("shop"))
+        self.poll(page)
+        page.wait_for_timeout(200)
+        self.assertNotIn(unset, page.locator(".frame-drawer").inner_text())
+        page.click("[data-panel-show=alpha]")
+        self.read(page, unset)
+
+    def test_what_could_not_be_read_anew_stays_and_is_asked_for_again(self) -> None:
+        unset = "Everywhere"
+        self.alpha.versions[6]["shop"] = document("shop")
+        page = self.reading("/panel/alpha/shop")
+        failing = lambda path: (503, "no") if "/settings" in path else None  # noqa: E731
+        self.answering = failing
+        self.nodes((6, True), (6, False))
+        self.poll(page)
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator(".frame-drawer[open]").count(), 1)
+        self.answering = lambda _path: None
+        self.poll(page)
+        self.read(page, unset)
+
+    def test_a_proxy_that_is_gone_says_so_where_it_is_read(self) -> None:
+        del self.alpha.versions[6]["shop"]
+        page = self.reading("/panel/alpha/shop")
+        self.nodes((6, True), (6, False))
+        self.poll(page)
+        self.read(page, "have changed since")
+
+    def test_the_diff_follows_what_runs_by_itself(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        self.read(page, "v4")
+        self.nodes((6, True), (6, False))
+        self.poll(page)
+        self.assertIn("v5", self.head(page))
+        self.read(page, "v5")

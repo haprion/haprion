@@ -6,6 +6,7 @@ import re
 from unittest import mock
 
 from haprion_ui import auth, db, preview, view_choice
+from haprion_ui.editor import ObjectForm
 from tests.panel_world import document
 from tests.test_panel import LIMITED, PanelTestCase, words
 from tests.test_setting_changes import FULL, RESOLVER
@@ -29,11 +30,13 @@ def controls(page: str) -> list[str]:
     form = re.search(r'<form [^>]*id="object-form".*?</form>', page, re.S)
     if not form:
         raise ValueError("Missing proxy form")
-    return re.findall(
+    found = re.findall(
         r"<input\b[^>]*>|<select\b.*?</select>|<textarea\b.*?</textarea>|<button\b.*?</button>",
         form[0],
         re.S,
     )
+    # *Accept* stands among the fields and is of a form of its own.
+    return [one for one in found if 'form="review-form"' not in one]
 
 
 class PanelEditor(PanelTestCase):
@@ -129,6 +132,35 @@ class PanelEditor(PanelTestCase):
         self.assertIn('data-start="limits"', page)
         page = self.compare(EDIT + "?open=access&focus=health_interval")
         self.assertIn('data-start="backend"', page)
+
+    def test_what_is_drawn_again_says_whether_it_is_saved(self) -> None:
+        """Both views ask before such a page is left; only a page with something to lose."""
+
+        fields = dict(
+            action="check",
+            name="shop",
+            protocol="http",
+            hostnames="shop.example.com",
+            balance="roundrobin",
+            health_type="disabled",
+            servers="192.0.2.10:8080",
+        )
+        client = self.open()
+        fields["csrf_token"] = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        for view in ("classic", "panel"):
+            client.cookies.set(view_choice.COOKIE, view)
+            self.assertNotIn("data-changed", client.get(EDIT).text)
+            for servers in ("192.0.2.10:8080", ""):
+                with self.subTest(view, servers=servers):
+                    page = client.post(EDIT, data={**fields, "servers": servers}).text
+                    self.assertIn("data-changed", page)
+                    self.assertEqual('id="stored-form"' in page, view == "panel")
+        #
+        # Saved as a draft meanwhile, the same form has nothing to lose.
+        #
+        form = ObjectForm.model_validate(fields)
+        self.alpha.save("shop", preview.saved_document(form.fields()), stage=db.DRAFT)
+        self.assertNotIn("data-changed", client.post(EDIT, data=fields).text)
 
     def test_notices(self) -> None:
         with mock.patch(

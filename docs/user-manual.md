@@ -377,24 +377,26 @@ a link you send works for somebody who has the other one.
 | *Logs* | *Traffic logs*, *WAF logs*, *Metrics* and *Events* |
 | *Settings* | *Network*, *Node backups*, nodes, users, lists and features |
 
-**Now, Next and back.** The switch at the top right of the page decides what the racks show.
+**Now, Next and back.** The switch at the top of the page decides what the racks show.
 
 - *Now* is what visitors are served: the version on the node that has the VIP. The rack's heading names the version and
   the node. When no node is known to have the VIP, it shows what the last one to have it ran, faded and with the time.
 - *Next* is what the next publish leaves: the newest version with the saved changes over it. A yellow frame is a
   setting that does not run yet. A dashed frame is a draft, which does not go out until it is saved.
 - *−1*, *−2* and *−3* are the versions before the one that runs, counted in each cluster. A purple frame is a setting
-  that *Now* has otherwise; point at it to see what has changed since, or click on it on the open proxy. *Diff* shows
+  that *Now* has otherwise; point at it to see what has changed since, or click on it to read it. *Diff* shows
   what that version changed: in every proxy, or in the one that is open, with a link to all of it. *Publish this
   version* goes back to it, in the same way as on *Versions*. You can read every setting there but not change it, and
   there are no lamps or traffic, which belong to what runs. Proxies that are written by hand are not shown.
 
 *Now* follows the machines by itself. *Next* does not change under you. If somebody else publishes or saves while you
 have it open, the rows stay as they are and a line at the bottom says what happened. *Show* brings the new settings in.
+What you have open to read in the drawer follows the racks in the same way.
 
 **Reading a row.** A blue cable is a proxy that only some networks reach, and a sand-coloured one is open to everyone.
 A thicker cable carries more traffic. An empty slot is protection that is not used, and a ✓ in it means that somebody
-has accepted the gap in [Protection review](#protection-review). Each lamp is a server: green is up, a red ring is
+has accepted the gap in [Protection review](#protection-review). An earlier version has the ✓ too, where what is accepted
+covers what was missing then. Each lamp is a server: green is up, a red ring is
 down, half red is down on one node only, half yellow is drained or in maintenance, and grey is not known. Where there
 is no room for a lamp each, they are counted, as in *6/7*. *differs* means that another node runs other settings for
 the proxy.
@@ -412,11 +414,12 @@ settings that are drawn.
 
 **Changing something.** Click on a protection, the name or a backend, from *Now* or from *Next*. The proxy's settings open
 under its cable, at that place. They are always the newest ones, also when an older version runs. What you have written but
-not saved is marked on the cable, and you can go from part to part before you save. Saving leads to *Next*, where the
+not saved is marked on the cable, and you can go from part to part before you save. *Validate the proxy* checks it and
+saves nothing, so it is still marked as unsaved afterwards. Saving leads to *Next*, where the
 change has its yellow frame; going back without saving leads to where you were. *New proxy* is in each rack's heading.
 
 **Only reading.** Where a setting cannot be changed - in an earlier version, or when your role is *reader* - the same
-click on an open proxy shows it in a drawer, with the form's names: every address, rule, path limit and exception,
+click shows it in a drawer, over the racks or the open proxy, with the form's names: every address, rule, path limit and exception,
 which the cable only has room to count. A setting that differs has the colour of its frame there too, with both values,
 the older one first.
 
@@ -2718,7 +2721,8 @@ decisions are about the visitor and not the node.
 
 ### Protection review
 
-*Proxies → Protection review* lists every proxy with the settings that protect it less. Each setting is one
+*Protection review* lists every proxy with the settings that protect it less. The button is beside the switch at the
+top of *Panel*; in the classic view it is a tab on *Proxies*. Each setting is one
 somebody chose, and may be right: an internal admin page without a WAF can be. It is a list to read, not an
 alarm, and it is not part of *Needs attention*.
 
@@ -2739,8 +2743,9 @@ focus; the row opens the proxy.
 
 **Accept.** An admin accepts a row once the marks are what is meant. The row is dimmed and says who
 accepted it and when, and *Undo* takes it back. The acceptance holds the marks the row had. A new mark makes
-the row one to review again: the new mark says *New*, and the accepted ones stay dimmed. The number on the
-*Protection review* tab counts the rows still to review, and goes when none is left.
+the row one to review again: the new mark says *New*, and the accepted ones stay dimmed. The number on
+*Protection review* counts the rows still to review, and goes when none is left. In the panel, a proxy's *WAF* and
+*Limits* have *Accept* and *Undo* as well, above their settings. It is the same acceptance, of all the marks named there.
 
 **What is shown.** *Proxies with nothing to review* and one switch per cluster choose what the view shows. With
 the first off, only the rows still to review are listed: accepted ones are left out too.

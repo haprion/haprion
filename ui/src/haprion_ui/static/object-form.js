@@ -751,14 +751,41 @@
   };
 
   //
+  // What a field says, or what it said as the page was drawn.
+  //
+  const valueOf = (field, drawn = false) => {
+    if (field.type === "checkbox" || field.type === "radio") return drawn ? field.defaultChecked : field.checked;
+    if (field.tagName !== "SELECT") return drawn ? field.defaultValue : field.value;
+    const options = Array.from(field.options);
+    const marked = drawn ? options.filter((option) => option.defaultSelected) : Array.from(field.selectedOptions);
+    if (field.multiple) return JSON.stringify(marked.map((option) => option.value));
+    const shown = marked.at(-1) || options.find((option) => !option.disabled);
+    return shown ? shown.value : "";
+  };
+
+  //
   // Leaving the editor after a change that was not sent asks first (B336): a
   // link, Back or a closed tab took typed work with it without a word. Sending
   // the form - Validate, Save, Save as draft - is not leaving.
   //
   const wireUnsaved = () => {
     const form = document.querySelector("form.preview-form");
-    if (!form) return;
-    let changed = false;
+    if (!form) return () => {};
+    //
+    // Drawn again, by Validate or a refused Save, with what is not saved yet.
+    // Or come back to, and the browser wrote in the fields what was there when
+    // the page was left. One browser does so before the page is ready, and it
+    // is told here, before anything else has touched them; another does so
+    // after that, which is told as the page is shown.
+    //
+    const fields = Array.from(form.querySelectorAll("input[name]:not([type=hidden]), select[name], textarea[name]"));
+    const restored = new Map();
+    for (const field of fields) {
+      const drawn = valueOf(field, true);
+      if (valueOf(field) !== drawn) restored.set(field, drawn);
+    }
+    form.restored = restored;
+    let changed = form.hasAttribute("data-changed") || restored.size > 0;
     const mark = () => {
       changed = true;
     };
@@ -767,16 +794,20 @@
     let submission;
     form.addEventListener("submit", (event) => {
       submission = event;
-      changed = false;
     });
     window.addEventListener("beforeunload", (event) => {
-      // A test answered in place leaves the same work on the bench.
-      if (form.hasAttribute("data-dirty")) {
-        if (form.dataset.dirty !== "true" || (submission && !submission.defaultPrevented)) return;
-      } else if (!changed) return;
+      // A test answered in place leaves the same work in the form.
+      if (submission && !submission.defaultPrevented) return;
+      if (form.hasAttribute("data-dirty") ? form.dataset.dirty !== "true" : !changed) return;
       event.preventDefault();
       event.returnValue = "";
     });
+    return () => {
+      const ready = new Map(fields.map((field) => [field, valueOf(field)]));
+      window.addEventListener("pageshow", () => {
+        changed ||= fields.some((field) => valueOf(field) !== ready.get(field));
+      });
+    };
   };
 
   //
@@ -1352,7 +1383,7 @@
   };
 
   window.addEventListener("DOMContentLoaded", () => {
-    wireUnsaved();
+    const ready = wireUnsaved();
     wireEmptyChoices();
     wireToggledChoices();
     wireRules();
@@ -1375,5 +1406,6 @@
     wireLetThrough();
     wireLogOnly();
     wireCertificate();
+    ready();
   });
 })();

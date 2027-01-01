@@ -1229,6 +1229,7 @@ a.setting:hover .setting-name, a.setting:focus-visible .setting-name, button.set
 .registry-detail-grid strong { color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
 .registry-detail-grid span { color: var(--text-primary); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .registry-detail-targets { grid-column: 1 / -1; }
+.detail-list { display: grid; gap: 3px; }
 /* Named by (B551's 23): work not yet published is said in the warning colour. */
 .registry-detail-names .named-stage { color: var(--warning-text); }
 .ndes-authority { padding: 14px 20px; border-top: 1px solid var(--line); }
@@ -2400,6 +2401,10 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .traffic-ranges a > span { grid-area: 1 / 1; white-space: nowrap; }
 .traffic-ranges a > .segment-reserve { font-weight: 660; visibility: hidden; pointer-events: none; }
 
+/* On a page's first row every control is as high as a field there, so that the row is the same from page to page. */
+.page-ranges a { min-height: 32px; align-content: center; padding-block: 0; }
+.page-ranges-sticky .secondary-button { min-height: 34px; }
+
 .log-warning-slot { display: contents; }
 .log-warning { position: relative; }
 .log-warning summary { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--warning); border-radius: 999px; background: var(--warning-soft); color: var(--text-strong); font-size: 12px; font-weight: 650; list-style: none; white-space: nowrap; cursor: pointer; }
@@ -2765,7 +2770,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .metrics-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
 .metrics-clusters { display: inline-flex; align-items: center; gap: 10px; }
 .strip-label { color: var(--muted); font-size: 12px; font-weight: 620; }
-.waf-views a { padding: 7px 15px; font-size: 13.5px; }
+.waf-views a { padding-inline: 15px; font-size: 13.5px; }
 /* Room for the figure at its largest, so nothing right of it moves when it gains a digit (26-12-22). */
 .waf-views b:not(.status-badge) { display: inline-block; min-width: 4ch; text-align: left; }
 .waf-views a:last-child b:not(.status-badge) { min-width: 6ch; }
@@ -3245,6 +3250,10 @@ main:focus { outline: none; }
 }
 .panel-controls { display: contents; }
 .patch-panel .page-heading { margin-bottom: 6px; }
+/* As wide on both sides of the lever, which so stays where it is when the count beside it is another. */
+.page-heading:has(> .panel-beside) > :is(h1, .panel-beside) { flex: 1 1 0; }
+.panel-beside { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.panel-beside a { gap: 7px; }
 .panel-lever { display: flex; gap: 3px; padding: 3px; border-radius: 7px; background: var(--lever); }
 .panel-lever button {
   min-width: 108px; padding: 4px 14px; border: 0; border-radius: 5px; background: none;
@@ -3497,7 +3506,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 .patch-panel[data-panel^="-"] .is-today, .patch-panel:not([data-panel^="-"]) .is-then { display: none; }
 .panel-legend .panel-lamp { margin-right: 7px; vertical-align: -2px; border-color: var(--muted); }
 
-.panel-dock { position: fixed; z-index: 15; right: 0; bottom: 0; left: 0; }
+/* Over the drawer and not behind it: what has happened is said while something is open there too. */
+.panel-dock { position: fixed; z-index: 15; right: 0; bottom: var(--drawer-height, 0); left: 0; }
 .panel-news p, .panel-alarm-list > div { width: min(1500px, calc(100% - 48px)); margin: 0 auto; }
 .panel-news { border-top: 3px solid var(--warning); background: var(--panel); box-shadow: 0 -6px 20px rgb(0 0 0 / 0.2); }
 .panel-news:empty { display: none; }
@@ -3505,7 +3515,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-news p > span { flex: 1; min-width: 0; }
 .panel-news strong { flex: none; }
 .panel-news button { flex: none; }
-.panel-alarm-list { max-height: 42vh; padding: 10px 0 14px; overflow: auto; border-top: 3px solid var(--line-strong); background: var(--panel); box-shadow: 0 -6px 20px rgb(0 0 0 / 0.2); }
+.panel-alarm-list { max-height: min(42vh, calc(100vh - var(--drawer-height, 0px) - 120px)); padding: 10px 0 14px; overflow: auto; border-top: 3px solid var(--line-strong); background: var(--panel); box-shadow: 0 -6px 20px rgb(0 0 0 / 0.2); }
 .panel-alarm-list[hidden] { display: none; }
 .panel-alarm-list header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .panel-alarm-list h2 { margin: 0; font-size: 16px; }
@@ -3561,6 +3571,9 @@ a.panel-box:hover { background: var(--tape-hover); }
   border-top: 3px solid var(--rack-ring); background: var(--header);
 }
 .bench-head h2 { margin: 0 auto 0 0; color: var(--text-strong); font-size: 20px; overflow-wrap: anywhere; }
+.bench-review { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.bench-review:empty { display: none; }
+.bench-review .accepted-mark { font-size: inherit; }
 .panel-editor .form-actions button { min-width: 0; padding: 0 16px; }
 .bench-parts { padding: 0 22px 18px; overflow-wrap: anywhere; }
 .bench-parts :is([data-part], [data-pool], input, select, textarea) { scroll-margin-top: 90px; }
@@ -3847,6 +3860,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 /* Logs in the panel. Leave room for the screws on both sides of the table. */
 [data-place="Logs"] :is(.page-heading, .waf-strip) { flex-wrap: wrap; gap: 10px 18px; }
 [data-place="Logs"] .log-filters { gap: 8px; }
+[data-place="Logs"] .page-ranges-sticky { min-height: 46px; margin-bottom: 14px; }
+[data-place="Logs"] .traffic-filters { grid-template-columns: minmax(100px, .5fr) minmax(120px, .6fr) minmax(200px, 1.3fr) minmax(175px, .8fr) minmax(175px, .8fr) auto auto; }
 [data-place="Logs"] .node-table :is(th, td):not(.log-open) { padding-inline: 6px; }
 [data-place="Logs"] .log-table { min-width: 0; }
 [data-place="Logs"] .log-table th:first-child { width: 28px; }
@@ -3917,6 +3932,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 .certificate-detail { clear: both; }
 .certificate-detail .registry-detail-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .certificate-detail .registry-detail-targets { grid-column: auto; }
+/* Ten lines and half of the next, which says that there are more; the buttons below stay in reach. */
+.certificate-detail .detail-list { max-height: 278px; overflow-y: auto; overscroll-behavior: contain; }
 .certificate-detail .registry-detail-grid strong { font-size: 13px; font-weight: 400; text-transform: none; }
 .certificate-detail .registry-detail-grid span { font-size: 14px; }
 [data-place="Certificates"] .page-heading { flex-wrap: wrap; }

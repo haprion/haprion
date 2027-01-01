@@ -124,7 +124,7 @@ class WhatTheDashboardHas(PanelTestCase):
         self.assertEqual(set(self.rows(client.get("/panel?q=vip:mai").text)), set())
         self.assertEqual(set(self.rows(client.get("/panel?q=cluster:beta vip:main").text)), set())
 
-    def test_the_review_is_under_the_racks(self) -> None:
+    def test_the_review_is_beside_the_lever(self) -> None:
         html = self.main(self.chosen(), "/panel")
         self.assertRegex(html, r'href="/proxies/review">Protection review <b [^>]*>\d+</b>')
         self.assertIn('href="/proxies/last-request"', html)

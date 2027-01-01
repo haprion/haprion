@@ -714,6 +714,114 @@ def _bench_part(fields: Mapping[str, Any], group: str, field: str, problem: str)
     return "frontend"
 
 
+@dataclass(frozen=True)
+class Opened:
+    """The form as the proxy's stored work fills it in."""
+
+    form: editor_module.ObjectForm
+    notice: str = ""
+    # What the form has no place for; it is left at its defaults then.
+    unexpressible: str = ""
+
+
+def opened_form(
+    state: EditorState,
+    work: ObjectWork,
+    stored: objects.ObjectView | None,
+    cluster: str,
+    name: str,
+    *,
+    copy_from: str = "",
+) -> Opened:
+    """What the editor opens with: the draft, the saved change or what is published."""
+
+    draft = work.top
+    notice = unexpressible = ""
+    #
+    # A draft is what the person was last working on, so it wins over the
+    # stored document - and its absence is what makes an untouched object open
+    # as it is written.
+    #
+    source = draft.yaml if draft is not None and not draft.deleted else None
+    source = source or (stored.document if stored is not None else "")
+    original = (
+        next((view for view in state.stored if view.name == copy_from), None)
+        if copy_from and not name
+        else None
+    )
+    if original is not None:
+        #
+        # The stored version, as the button promises: a draft somebody is
+        # still writing on the original is theirs, not a template.
+        #
+        source = original.document
+        notice = DUPLICATE_NOTICE.format(name=original.name)
+    elif copy_from and not name:
+        notice = f"That proxy is not stored in {cluster}, so nothing was copied."
+    if not source:
+        #
+        # Every blocklist is chosen under Denied for a new object (B496,
+        # 13): a list is meant for every site, and taking it out is one
+        # click where adding it to each object would be a chore.
+        #
+        fields = dict(
+            preview_module.DEFAULTS,
+            **preview_module.NEW_POOL_CHECK,
+            name=name,
+            deny_from=state.choices.blocklists,
+        )
+    else:
+        try:
+            fields = preview_module.form_from_document(source, networks=state.choices.group_names)
+        except preview_module.Unexpressible as exc:
+            fields = dict(preview_module.DEFAULTS, name=name)
+            if original is not None:
+                fields.update(preview_module.NEW_POOL_CHECK)
+                notice = DUPLICATE_UNEXPRESSIBLE.format(name=original.name)
+            else:
+                unexpressible = str(exc)
+        else:
+            if original is not None:
+                fields = duplicated(fields)
+    try:
+        form = editor_module.ObjectForm(
+            **_form_defaults(fields),
+            saved_revision=str(work.saved.revision) if work.saved is not None else "",
+            object_fingerprint=stored_fingerprint(state, work, name)[1],
+        )
+    except ValidationError as exc:
+        #
+        # Said when it is opened, as an object the form cannot say is: one
+        # it could show and not save was an error page (review 26-10-24,
+        # 15-08).
+        #
+        form = editor_module.ObjectForm(
+            **_form_defaults(dict(preview_module.DEFAULTS, name=name)),
+            saved_revision=str(work.saved.revision) if work.saved is not None else "",
+            object_fingerprint=stored_fingerprint(state, work, name)[1],
+        )
+        unexpressible = ".".join(str(part) for part in exc.errors()[0]["loc"])
+    return Opened(form, notice, unexpressible)
+
+
+def is_unsaved(fields: Mapping[str, Any], kept: Opened) -> bool:
+    """Whether a submitted form, drawn again, says something that is stored nowhere.
+
+    By the document a save would write, before its names are looked up: what is
+    written in a field that does not apply is not saved either.
+    """
+
+    if kept.unexpressible:
+        return True
+    before = kept.form.fields()
+    if fields == before:
+        return False
+    try:
+        return preview_module.build_document(dict(fields)) != preview_module.build_document(before)
+    except ValueError:
+        return True
+
+
 def editor_page(
     request: Request,
     config: Config,
@@ -783,73 +891,12 @@ def editor_page(
     #
     trying_block = form is not None and form.action == TRY_BLOCK
     submitted = form is not None and not _recheck(form.action) and not trying_block and answered
+    kept = opened_form(state, work, stored, cluster, name, copy_from=copy_from)
+    unsaved = form is not None and is_unsaved(form.fields(), kept)
     if form is None:
-        #
-        # Opened rather than submitted. A draft is what the person was last
-        # working on, so it wins over the stored document - and its absence is
-        # what makes an untouched object open as it is written.
-        #
-        source = draft.yaml if draft is not None and not draft.deleted else None
-        source = source or (stored.document if stored is not None else "")
-        original = (
-            next((view for view in state.stored if view.name == copy_from), None)
-            if copy_from and not name
-            else None
-        )
-        if original is not None:
-            #
-            # The stored version, as the button promises: a draft somebody is
-            # still writing on the original is theirs, not a template.
-            #
-            source = original.document
-            notice = DUPLICATE_NOTICE.format(name=original.name)
-        elif copy_from and not name:
-            notice = f"That proxy is not stored in {cluster}, so nothing was copied."
-        if not source:
-            #
-            # Every blocklist is chosen under Denied for a new object (B496,
-            # 13): a list is meant for every site, and taking it out is one
-            # click where adding it to each object would be a chore.
-            #
-            fields = dict(
-                preview_module.DEFAULTS,
-                **preview_module.NEW_POOL_CHECK,
-                name=name,
-                deny_from=state.choices.blocklists,
-            )
-        else:
-            try:
-                fields = preview_module.form_from_document(
-                    source, networks=state.choices.group_names
-                )
-            except preview_module.Unexpressible as exc:
-                fields = dict(preview_module.DEFAULTS, name=name)
-                if original is not None:
-                    fields.update(preview_module.NEW_POOL_CHECK)
-                    notice = DUPLICATE_UNEXPRESSIBLE.format(name=original.name)
-                else:
-                    unexpressible = str(exc)
-            else:
-                if original is not None:
-                    fields = duplicated(fields)
-        try:
-            form = editor_module.ObjectForm(
-                **_form_defaults(fields),
-                saved_revision=str(work.saved.revision) if work.saved is not None else "",
-                object_fingerprint=stored_fingerprint(state, work, name)[1],
-            )
-        except ValidationError as exc:
-            #
-            # Said when it is opened, as an object the form cannot say is: one
-            # it could show and not save was an error page (review 26-10-24,
-            # 15-08).
-            #
-            form = editor_module.ObjectForm(
-                **_form_defaults(dict(preview_module.DEFAULTS, name=name)),
-                saved_revision=str(work.saved.revision) if work.saved is not None else "",
-                object_fingerprint=stored_fingerprint(state, work, name)[1],
-            )
-            unexpressible = ".".join(str(part) for part in exc.errors()[0]["loc"])
+        form = kept.form
+        notice = kept.notice or notice
+        unexpressible = kept.unexpressible
         draft_revision = str(work.draft.revision) if work.draft is not None else ""
 
     fields = form.fields()
@@ -938,6 +985,7 @@ def editor_page(
     if bench:
         # The panel reads the editor state too.
         from haprion_ui.pages.panel import panel_context
+        from haprion_ui.pages.proxies import review_row
 
         asked = panel.Asked(time=panel.NEXT, proxy=(cluster, name) if name else None)
         if name:
@@ -946,6 +994,10 @@ def editor_page(
             except Exception:
                 # A missing reading must never take a submitted form with it.
                 logging.getLogger(__name__).exception("Could not draw the proxy cable")
+            try:
+                context["review"] = review_row(request, config, session, cluster, name)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not read the protection review")
         group = open_group or request.query_params.get("open", "")
         if probe_pool:
             group = "backend" if probe_pool == "0" else f"pool-{probe_pool}-backend"
@@ -1042,6 +1094,11 @@ def editor_page(
                 form.object_fingerprint if object_fingerprint is None else object_fingerprint
             ),
             "unexpressible": unexpressible,
+            #
+            # Drawn again with what is not saved: what leaving would lose is
+            # told from the form as it is stored, and not from this page.
+            #
+            "stored_form": kept.form.fields() if unsaved else None,
             "submitted": submitted,
             "waf_offered": features.is_on(features.WAF_ENGINE),
             "patching_offered": features.is_on(features.VIRTUAL_PATCHING),

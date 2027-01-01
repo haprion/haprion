@@ -9,7 +9,7 @@ from haprion.proxy_model import load_proxy
 
 from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.objects import ObjectView
-from haprion_ui.protection_review import gone, review, row_keys, unverified_pool, weaknesses
+from haprion_ui.protection_review import gone, review, row_of, unverified_pool, weaknesses
 from haprion_ui.proxies import ProxyView
 
 SITE = """schema: 1
@@ -267,9 +267,12 @@ class AnAcceptanceHoldsTheMarksItSaw(unittest.TestCase):
     def test_the_keys_accepted_are_the_row_s_now(self) -> None:
         built = self.built({})
 
-        self.assertEqual(row_keys(built, "alpha", "db"), ("no-rate-limit",))  # type: ignore[arg-type]
-        self.assertIsNone(row_keys(built, "alpha", "nobody"))  # type: ignore[arg-type]
-        self.assertEqual(row_keys(built, "alpha", "guarded"), ())  # type: ignore[arg-type]
+        keys = {
+            name: row and row.keys
+            for name in ("db", "nobody", "guarded")
+            for row in (row_of(built, "alpha", name),)  # type: ignore[arg-type]
+        }
+        self.assertEqual(keys, {"db": ("no-rate-limit",), "nobody": None, "guarded": ()})
 
     def test_a_hidden_cluster_is_not_counted(self) -> None:
         built = review(

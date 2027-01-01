@@ -43,7 +43,7 @@ class LeavingTheEditor(unittest.TestCase):
         cls.browser.close()
         cls.playwright.stop()
 
-    def page(self) -> Any:
+    def page(self, body: str = PAGE) -> Any:
         page = self.browser.new_page()
         page.route(
             f"{ORIGIN}/object-form.js",
@@ -52,7 +52,7 @@ class LeavingTheEditor(unittest.TestCase):
             ),
         )
         page.route(
-            f"{ORIGIN}/editor", lambda route: route.fulfill(body=PAGE, content_type="text/html")
+            f"{ORIGIN}/editor", lambda route: route.fulfill(body=body, content_type="text/html")
         )
         page.goto(f"{ORIGIN}/editor")
         self.addCleanup(page.close)
@@ -82,12 +82,29 @@ class LeavingTheEditor(unittest.TestCase):
         page = self.page()
         page.fill("input[name='description']", "changed")
         page.evaluate(
-            "document.querySelector('form').addEventListener('submit', e => e.preventDefault())"
+            "document.addEventListener('submit', (sent) => {"
+            " const event = new Event('beforeunload', {cancelable: true});"
+            " window.dispatchEvent(event); window.asked = event.defaultPrevented;"
+            " sent.preventDefault(); })"
         )
         page.click("button[type='submit']")
-        self.assertFalse(self.leaving_asks(page))
+        self.assertFalse(page.evaluate("window.asked"))
+        # Answered in place, and not sent: what is written is as unsaved as before.
+        self.assertTrue(self.leaving_asks(page))
+
+    def test_a_form_drawn_again_unsaved_asks(self) -> None:
+        """Validate, and a Save that was refused, answer with a page nobody has written in."""
+
+        page = self.page(PAGE.replace("<form ", "<form data-changed "))
+        self.assertTrue(self.leaving_asks(page))
 
     def test_an_untouched_form_lets_the_page_go(self) -> None:
         page = self.page()
         page.click("input[name='description']")
         self.assertFalse(self.leaving_asks(page))
+
+    def test_what_the_browser_writes_back_before_the_page_is_ready_asks(self) -> None:
+        """Firefox's order; Chromium's own Back is tried on the whole editor."""
+
+        back = "<script>document.querySelector('input').value = 'changed'</script>"
+        self.assertTrue(self.leaving_asks(self.page(PAGE + back)))

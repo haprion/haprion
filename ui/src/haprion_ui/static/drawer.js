@@ -38,6 +38,11 @@
       document.head.append(script);
     });
 
+  // What lies at the lower edge of the page lies over the drawer, however high that is.
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--drawer-height", `${drawer.offsetHeight}px`);
+  }).observe(drawer, { box: "border-box" });
+
   // `still`: put in the place of what was open, by something else than what is in the drawer.
   const put = (children, from, still) => {
     // Another kind of the same form has what was written in the first.
@@ -134,35 +139,49 @@
   };
   window.haproxyUi.openDrawer = openPage;
 
+  // What is open here to be read, for the page behind to tell whether it still is so.
+  window.haproxyUi.drawerShows = () => (shown && !written ? new URL(shown, location.href) : null);
+
   //
   // The page behind has turned to another version, and what is open here turns
   // with it. `to` is given the address that is open and says the one in its
   // place, with what opens it there; null where there is none, and nothing for
   // a page that is of no version. What is written here is never taken away.
   //
-  window.haproxyUi.turnDrawer = async (to) => {
-    if (!shown || written) return;
+  // `again` is when the page behind turned by itself: the address may be the one
+  // that is open, and what cannot be read now stays and is asked for once more.
+  // False until it has been.
+  //
+  window.haproxyUi.turnDrawer = async (to, again = false) => {
+    if (!shown || written) return true;
     const now = new URL(shown, location.href);
     const next = to(now);
-    if (next === undefined || next?.href === now.href) return;
+    if (next === undefined || (!again && next?.href === now.href)) return true;
     if (!next) {
-      shut();
-      return;
+      if (!again) shut();
+      return true;
     }
+    if (again && window.haproxyUi.inUse(content)) return false;
     const still = drawer.open;
     const from = next.from || (still ? opener : asker);
-    shown = next.href;
+    if (!again) shown = next.href;
     turn += 1;
     const mine = turn;
     try {
       const answer = await channel.ask(next.href);
       const put = answer.ok && (await show(answer, from, mine, still));
-      if (mine !== turn) return;
-      if (put) follow(answer.page(), next.href, mine);
+      if (mine !== turn) return true;
+      if (put) {
+        shown = next.href;
+        follow(answer.page(), next.href, mine);
+      } else if (again && answer.status !== 404) return false;
       else shut();
     } catch (error) {
-      if (mine === turn && !window.haproxyUi.superseded(error)) shut();
+      if (mine !== turn || window.haproxyUi.superseded(error)) return true;
+      if (again) return false;
+      shut();
     }
+    return true;
   };
 
   document.addEventListener("click", (event) => {

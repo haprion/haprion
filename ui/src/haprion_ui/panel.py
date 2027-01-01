@@ -647,7 +647,11 @@ def rack(
     state, following = reading.state, asked.next
     then = (reading.then or Then(problem=NOT_ASKED)) if asked.back else None
     if then is not None:
-        items, accepted, editable = (), None, False
+        #
+        # An acceptance is of the proxy and not of a version: it stands for the
+        # gaps it covers here too, or the same gap would look like a difference.
+        #
+        items, editable = (), False
     served = state.served if state else None
     read = reading.running is not None
     entries_by_node = {

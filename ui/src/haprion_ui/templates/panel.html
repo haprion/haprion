@@ -34,6 +34,7 @@
           {% endfor %}<button type="submit" name="time" value="now" aria-pressed="{{ 'true' if asked.time == 'now' else 'false' }}">Now<small>what runs</small></button>
           <button type="submit" name="time" value="next" aria-pressed="{{ 'true' if asked.next else 'false' }}">Next<small>what comes</small></button>
         </div>
+        {% block beside %}<div class="panel-beside" data-panel-live="review"><a class="secondary-button" href="/proxies/review">Protection review{% if review_count %} <b class="status-badge status-badge-warning">{{ review_count }}</b>{% endif %}</a><a class="secondary-button" href="/proxies/last-request">Last request</a></div>{% endblock %}
       </section>
       <div class="panel-alarms" role="group" aria-label="Needs attention" data-panel-live="alarms">
         {% for alarm in panel.alarms %}<button type="submit" name="alarm" value="{{ '' if asked.alarm == alarm.key else alarm.key }}"{% if alarm.tone %} class="is-{{ alarm.tone }}"{% endif %} aria-expanded="{{ 'true' if asked.alarm == alarm.key else 'false' }}" aria-controls="panel-alarm-list" data-panel-alarm="{{ alarm.key }}">{{ alarm.title }}{% if alarm.items %} {{ alarm.items | length }}{% endif %}</button>{% endfor %}
@@ -75,11 +76,7 @@
   {% block under %}
   {# Under the racks, which nothing may move. #}
   {% if getting_started %}{% with return_to = asked.address %}{% include "_getting-started.html" %}{% endwith %}{% endif %}
-  <div class="panel-more">
-    <a class="secondary-button" href="/proxies/review">Protection review{% if review_count %} <b class="status-badge status-badge-warning">{{ review_count }}</b>{% endif %}</a>
-    <a class="secondary-button" href="/proxies/last-request">Last request</a>
-    {% if show_getting_started %}<form method="post" action="/getting-started/show"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Show getting started</button></form>{% endif %}
-  </div>
+  {% if show_getting_started %}<div class="panel-more"><form method="post" action="/getting-started/show"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Show getting started</button></form></div>{% endif %}
   {% endblock %}
   <div class="panel-legend">
     <span><i class="is-open"></i>open to everyone</span>
@@ -88,7 +85,7 @@
     <span class="is-today"><i class="is-changed"></i>not running yet</span>
     <span class="is-today"><i class="is-draft"></i>draft</span>
     <span class="is-today"><i class="panel-lamp is-new"></i>server not running yet</span>
-    <span class="is-today">✓ gap accepted in Protection review</span>
+    <span>✓ gap accepted in Protection review</span>
     <span class="is-today">Thicker cable, more traffic now</span>
   </div>
 

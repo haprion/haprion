@@ -41,6 +41,31 @@ class CertificateDrawer(PanelBrowserCase):
         self.drawer.locator("[data-single-submit]").press("Enter")
         self.drawer.locator('form[action="/certificates/renew/confirm"]').wait_for()
 
+    def test_a_certificate_in_many_proxies_keeps_its_buttons_in_reach(self) -> None:
+        """Ten lines and a scroll of their own, however many there are."""
+
+        page = self.page
+        page.locator('.certificate-rack a[href$="open=example.com"]').click()
+        self.drawer.locator(".certificate-detail").wait_for()
+        high = page.evaluate(
+            """() => {
+              const list = document.querySelector('.frame-drawer .detail-list');
+              const line = list.firstElementChild;
+              const before = list.scrollHeight <= list.clientHeight;
+              for (let at = 0; at < 50; at += 1) list.append(line.cloneNode(true));
+              return [before, list.clientHeight, line.offsetHeight, list.scrollHeight > list.clientHeight];
+            }"""
+        )
+        self.assertEqual((high[0], high[3]), (True, True))
+        self.assertGreaterEqual(high[1], 10 * high[2])
+        self.assertLess(high[1], 13 * high[2])
+        box = self.drawer.bounding_box()
+        for button in self.drawer.locator("button:visible, a.secondary-button:visible").all():
+            self.assertLessEqual(
+                button.bounding_box()["y"] + button.bounding_box()["height"],
+                box["y"] + box["height"],
+            )
+
     def test_selection_and_sort(self) -> None:
         page = self.page
         for name in ("beta.example.com", "example.com"):

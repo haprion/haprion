@@ -871,6 +871,14 @@ def build(
         name_change = "since"
     page = around.opens(view.name)
     pool = known.pools[0] if known and known.pools else ""
+
+    def reads(part: str) -> str:
+        """The part itself, in the drawer; the open proxy where there is nothing of it to read."""
+
+        return page if form is None or versions.absent else around.reads(drawn, part)
+
+    site = bool(known and known.protocol in protection_review.SITES)
+    backend_part = f"backend:{pool}" if pool else "route:/" if site else ""
     band = (
         ("absent", f"Not in {around.then}, added later", "")
         if versions.absent
@@ -882,8 +890,7 @@ def build(
         tape=tape,
         extra=extra,
         href=page,
-        backend=pool
-        or ("redirect" if known and known.protocol in protection_review.SITES else "—"),
+        backend=pool or ("redirect" if site else "—"),
         more=max(len(known.pools) - 1, 0) if known else 0,
         reach="none"
         if gone or versions.absent or known is None
@@ -905,7 +912,7 @@ def build(
                 key,
                 accepted=accepted,
                 mark=next((mark for mark in marks if mark.place == key), None),
-                otherwise=page,
+                otherwise=reads(key),
             )
             for key in MODULES
         ),
@@ -918,10 +925,13 @@ def build(
         if not band
         else around.edits(view.name, open="maintenance")
         if drawn.editing and band[0] == "closed"
+        else reads("maintenance")
+        if band[0] == "closed"
         else page,
         name_change=name_change,
         backend_change=change(BACKEND)[0],
-        backend_href=backend_edits(around, drawn, pool) or page,
+        backend_href=backend_edits(around, drawn, pool)
+        or (reads(backend_part) if backend_part else page),
         change="since"
         if drawn.earlier and (drawn.saved or drawn.fate)
         else "draft"

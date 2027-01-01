@@ -82,7 +82,7 @@
   draft beside the first rather than moving it, and a discard asked to throw
   away a draft the route had no way to know about.
 #}
-<form method="post" action="{% if name %}/proxies/{{ cluster }}/{{ name }}/edit{% else %}/proxies/{{ cluster }}/new{% endif %}{% if back %}?{{ {'back': back.address} | urlencode }}{% endif %}" class="preview-form" id="object-form"{% if focus_field %} data-focus="{{ focus_field }}"{% elif open_group and not submitted %} data-open="{{ open_group }}"{% endif %}>
+<form method="post" action="{% if name %}/proxies/{{ cluster }}/{{ name }}/edit{% else %}/proxies/{{ cluster }}/new{% endif %}{% if back %}?{{ {'back': back.address} | urlencode }}{% endif %}" class="preview-form" id="object-form"{% if focus_field %} data-focus="{{ focus_field }}"{% elif open_group and not submitted %} data-open="{{ open_group }}"{% endif %}{% if stored_form %} data-changed{% endif %}>
   {#
     What Enter does, decided rather than inherited. A browser submits with the
     first submit button in tree order, which was "Test health check" inside the form -

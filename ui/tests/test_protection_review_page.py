@@ -101,16 +101,67 @@ class TheReviewPage(EditorTestCase):
         self.assertIn(ONE_TO_REVIEW, page)
         self.assertIn("1 to review", page)
 
-    def test_accept_takes_the_marks_the_row_has_now(self) -> None:
+    def test_accept_takes_the_marks_that_were_shown(self) -> None:
         client = self.editor()
+        shown = re.findall(
+            r'name="seen" value="([^"]+)"', self.row(client.get("/proxies/review").text, "shop")
+        )
+        self.assertIn("no-rate-limit", shown)
 
-        answer = self.submit(client, "/proxies/review/accept", cluster="alpha", name="shop")
+        answer = self.submit(
+            client, "/proxies/review/accept", cluster="alpha", name="shop", seen=shown
+        )
 
         self.assertEqual(answer.status_code, 303)
         self.assertEqual(len(self.accepted), 1)
         self.assertEqual(self.accepted[0]["subject"], "shop")
-        self.assertIn("no-rate-limit", self.accepted[0]["weaknesses"])
+        self.assertEqual(self.accepted[0]["weaknesses"], shown)
         self.assertEqual(self.audited, ["protection_review_accepted"])
+
+    def test_a_mark_that_came_after_the_page_is_not_accepted_with_it(self) -> None:
+        client = self.editor()
+        self.submit(
+            client,
+            "/proxies/review/accept",
+            cluster="alpha",
+            name="shop",
+            seen=["no-rate-limit", "gone-since"],
+        )
+        self.assertEqual(self.accepted[0]["weaknesses"], ["no-rate-limit"])
+        self.accepted.clear()
+        self.submit(client, "/proxies/review/accept", cluster="alpha", name="shop")
+        self.assertEqual(self.accepted, [])
+
+    def test_an_older_page_takes_nothing_back_that_somebody_accepted_since(self) -> None:
+        self.review_acks[("alpha", "shop")] = ReviewAck(frozenset({"waf-off"}), "admin", AT)
+        client = self.editor()
+        asked = {"cluster": "alpha", "name": "shop", "seen": ["no-rate-limit"]}
+        self.submit(client, "/proxies/review/accept", **asked)
+        self.assertEqual(set(self.accepted[0]["weaknesses"]), {"waf-off", "no-rate-limit"})
+        self.accepted.clear()
+        every = frozenset({"patching-off", "waf-off", "no-rate-limit", "no-hsts"})
+        self.review_acks[("alpha", "shop")] = ReviewAck(every, "admin", AT)
+        self.submit(client, "/proxies/review/accept", **asked)
+        self.assertEqual(self.accepted, [])
+
+    def test_it_goes_back_to_the_page_it_was_pressed_on_and_to_no_other(self) -> None:
+        own = "/proxies/alpha/shop/edit?open=limits"
+        for asked, led in (
+            (own, own),
+            ("", "/proxies/review"),
+            ("https://attacker.example.com/", "/proxies/review"),
+            ("//attacker.example.com/", "/proxies/review"),
+        ):
+            for what in ("accept", "undo"):
+                with self.subTest(what, asked=asked):
+                    answer = self.submit(
+                        self.editor(),
+                        f"/proxies/review/{what}",
+                        cluster="alpha",
+                        name="shop",
+                        return_to=asked,
+                    )
+                    self.assertEqual(answer.headers["location"], led)
 
     def test_a_row_the_page_does_not_show_is_accepted_by_nothing(self) -> None:
         self.submit(self.editor(), "/proxies/review/accept", cluster="alpha", name="nobody")

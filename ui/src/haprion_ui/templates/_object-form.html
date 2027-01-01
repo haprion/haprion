@@ -43,6 +43,7 @@
     <section class="form-group" id="part-{{ key }}" data-part="{{ key }}"{{ when('protocol', groups[key].protocols) }}>
       <h3>{{ groups[key].title }}</h3>
       <div data-badges>{{ group_badges(groups[key].badges) }}</div>
+      {% if key in ('waf', 'limits') and review %}<p class="bench-review" data-review="{{ key }}">{% if review.concerns(key) %}{% set done = review.state == 'accepted' %}<span>{% if done %}<span class="accepted-mark">Accepted</span> by {{ review.accepted_by }}, {{ review.accepted_at | shown_at }}{% else %}Protection review{% endif %}: {{ review.marks | map(attribute='label') | join(' · ') }}</span><button type="submit" form="review-form" formaction="/proxies/review/{{ 'undo' if done else 'accept' }}" name="return_to" value="{{ link(key) }}" class="secondary-button">{{ 'Undo' if done else 'Accept' }}</button>{% endif %}</p>{% endif %}
       {% include "_form-" ~ key ~ ".html" %}
     </section>
     {% else %}

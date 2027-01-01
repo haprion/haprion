@@ -16,15 +16,20 @@
 </section>
 
 {% if waf_page %}{% include "_waf-views.html" %}{% endif %}
+{#- In the panel what is shown stands on the first row, as in the other three, and applies at once. -#}
+{% if enabled and log_nav and not waf_page %}<div class="page-ranges-sticky waf-strip"><div class="log-filters waf-filters">
+  <label>Show<select name="show" form="traffic-filters" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>
+  <label>Cluster<select name="cluster" form="traffic-filters" data-log-submit-on-change{% if selected_object %} disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
+</div></div>{% endif %}
 {% if enabled %}
-<form class="log-filters{% if not waf_page %} log-filters-waf log-filters-show{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
+<form class="log-filters{% if log_nav and not waf_page %} traffic-filters{% elif not waf_page %} log-filters-waf log-filters-show{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% elif log_nav %} id="traffic-filters"{% endif %}>
   {% include "_log-back.html" %}{% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
   {% if selected_cluster and (selected_object or (log_nav and waf_page and clusters | length == 1)) %}<input type="hidden" name="cluster" value="{{ selected_cluster }}">{% endif %}
   {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% if judged_only %}<input type="hidden" name="judged" value="1">{% endif %}{% endif %}
   {#- The WAF page's Cluster is in the row above, with the views (`_waf-views.html`). -#}
   {#- What the log shows (B570): chosen, it applies at once, as the WAF page's views do. -#}
-  {% if not waf_page %}<label>Show<select name="show" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>{% endif %}
-  {% if not waf_page %}<label>Cluster<select name="cluster"{% if selected_object %} class="field-idle" disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
+  {% if not waf_page and not log_nav %}<label>Show<select name="show" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>{% endif %}
+  {% if not waf_page and not log_nav %}<label>Cluster<select name="cluster"{% if selected_object %} class="field-idle" disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
   <label>Status<select name="status"{% if errors_view %} class="field-idle" disabled{% endif %}><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
   {% if not waf_page %}<label>WAF<select name="waf"{% if errors_view %} class="field-idle" disabled{% endif %}>{% for value, label in [('', 'All'), ('hits', 'Rule hits'), ('none', 'No rule hits')] %}<option value="{{ value }}"{% if value == selected_waf %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
   {% if errors_view %}<label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="203.0.113.0/24 OR no shared cipher" title="Finds the name asked for, what happened, a client address or network (192.0.2.0/24), a status (400), or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>

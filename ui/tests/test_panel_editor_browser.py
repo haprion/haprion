@@ -8,7 +8,9 @@ from unittest import mock
 from haprion_ui import probe
 from tests.panel_world import document
 from tests.test_panel_browser import SITE
+from tests.test_panel_editor import TCP
 from tests.test_panel_proxy_browser import ProxyBrowserCase
+from tests.test_setting_changes import FULL, RESOLVER
 
 PROXY = "/panel/alpha/app-20"
 
@@ -112,6 +114,80 @@ class PanelEditorBrowser(ProxyBrowserCase):
         self.assertEqual(self.gone, before)
         self.assertEqual(page.input_value("[name=health_interval]"), "15s")
         self.assertEqual(page.locator("[data-unsaved]").inner_text(), "1 unsaved change")
+
+    def leaving_asks(self, page: Any) -> bool:
+        return bool(
+            page.evaluate(
+                "(() => { const event = new Event('beforeunload', {cancelable: true});"
+                " window.dispatchEvent(event); return event.defaultPrevented; })()"
+            )
+        )
+
+    def test_what_is_only_validated_is_not_saved(self) -> None:
+        page = self.editor("limits")
+        count = page.locator("[data-unsaved]")
+        for wrote, answer in (("100", "lines of YAML"), ("many", "refused")):
+            with self.subTest(wrote):
+                page.fill("[name=rate_limit]", wrote)
+                self.followed(
+                    page,
+                    lambda: page.click(".bench-head [value=check]"),
+                    f":text('{answer}')",
+                )
+                self.assertEqual(page.input_value("[name=rate_limit]"), wrote)
+                self.assertEqual(count.inner_text(), "1 unsaved change")
+                self.assertIn("is-unsaved", self.part(page, "limits").get_attribute("class"))
+                self.assertTrue(self.leaving_asks(page))
+        # Written back to what is stored, there is nothing to lose.
+        page.fill("[name=rate_limit]", "")
+        self.assertEqual(count.inner_text(), "Nothing unsaved")
+        self.assertFalse(self.leaving_asks(page))
+
+    def test_back_from_a_refusal_has_the_work_and_says_it_is_not_saved(self) -> None:
+        """A name that is taken is answered with a page of its own, and the browser's Back leads here."""
+
+        for view in ("panel", "classic"):
+            with self.subTest(view):
+                self.app.cookies.set("haprion_ui_view", view, domain="manager.example.com")
+                page = self.window()
+                page.goto(f"{SITE}/proxies/alpha/app-20/edit?open=frontend")
+                page.fill("[name=name]", "app-21")
+                page.click("button[value=save]:visible")
+                page.get_by_text("already taken").wait_for()
+                page.go_back()
+                page.wait_for_selector("#object-form")
+                page.wait_for_load_state()
+                self.assertEqual(page.input_value("[name=name]"), "app-21")
+                self.assertEqual(page.locator(".panel-editor").count(), view == "panel")
+                if view == "panel":
+                    self.assertEqual(page.inner_text("span[data-unsaved]"), "1 unsaved change")
+                self.assertTrue(self.leaving_asks(page))
+
+    def test_one_change_is_one_whatever_the_proxy_is(self) -> None:
+        """Told from the form as it is stored, so the two have to say the same of all the rest."""
+
+        full = FULL.replace("certificate: example.com", "certificate: wildcard")
+        for name, text in {"full": full, "stream": TCP, "resolver": RESOLVER}.items():
+            self.alpha.versions[self.alpha.newest][name] = text
+        page = self.editor()
+        for name in ("full", "stream", "resolver"):
+            with self.subTest(name):
+                page.goto(f"{SITE}/proxies/alpha/{name}/edit")
+                page.wait_for_selector(".panel-editor.is-ready")
+                page.fill("[name=description]", "Another word")
+                self.followed(page, lambda: page.click(".bench-head [value=check]"), ".is-ready")
+                self.assertEqual(
+                    page.locator("span[data-unsaved]").inner_text(), "1 unsaved change"
+                )
+                page.evaluate("document.querySelector('#object-form').dataset.dirty = 'false'")
+
+    def test_validating_what_is_stored_changes_nothing(self) -> None:
+        page = self.editor("limits")
+        self.followed(
+            page, lambda: page.click(".bench-head [value=check]"), ":text('lines of YAML')"
+        )
+        self.assertEqual(page.locator("[data-unsaved]").inner_text(), "Nothing unsaved")
+        self.assertFalse(self.leaving_asks(page))
 
     def test_both_ways_back_ask(self) -> None:
         page = self.editor()

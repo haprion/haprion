@@ -792,7 +792,9 @@ class OneProxyOpen(PanelTestCase):
             found = re.search(r'data-panel-part="backend"[^>]* href="([^"]+)"', row)
             address = urlsplit(unescape(found.group(1) if found else ""))
             asked = dict(parse_qsl(address.query))
-            return address.path, {key: asked[key] for key in ("focus", "open") if key in asked}
+            return address.path, {
+                key: asked[key] for key in ("focus", "open", "part") if key in asked
+            }
 
         def rack(**how: Any) -> tuple[str, dict[str, str]]:
             return leads(str(self.open(**how).get("/panel").text))
@@ -812,7 +814,7 @@ class OneProxyOpen(PanelTestCase):
         away = "- {path: /, redirect: {location: 'https://new.example.com/', status: 301}}\n"
         self.assertEqual(rack(), (editor, {"focus": "servers"}))
         for how in ({"role": "reader"}, {"writes": False}):
-            self.assertEqual(rack(**how), ("/panel/alpha/shop", {}))
+            self.assertEqual(rack(**how), ("/panel/alpha/shop/settings", {"part": "backend:shop"}))
         for document_, asked in (
             (
                 f"{whole}- {{path: /b, backend: b}}\n- {{path: /, backend: shop}}\n{several}",
@@ -830,7 +832,11 @@ class OneProxyOpen(PanelTestCase):
             "advanced: |\n  server s1 192.0.2.40:80 check\n"
         )
         for running, newest, leads_to in (
-            (document("shop"), by_hand, ("/panel/alpha/shop", {})),
+            (
+                document("shop"),
+                by_hand,
+                ("/panel/alpha/shop/settings", {"part": "backend:shop"}),
+            ),
             (by_hand, document("shop"), (editor, {"focus": "servers"})),
         ):
             self.alpha.versions[6]["shop"] = running

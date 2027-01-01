@@ -5,6 +5,19 @@ from urllib.parse import parse_qs, urlsplit
 from tests.test_panel_browser import SITE, PanelBrowserCase
 from tests.test_panel_logs import logged
 
+FIRST_ROWS = ("/logs", "/waf", "/waf?view=requests", "/metrics", "/jobs", "/jobs?view=audit")
+ROW = """() => {
+  const row = document.querySelector('.page-ranges-sticky');
+  const high = (one) => Math.round(one.getBoundingClientRect().height);
+  const at = row.getBoundingClientRect();
+  return {
+    top: Math.round(at.top), height: high(row),
+    below: Math.round(row.nextElementSibling.getBoundingClientRect().top - at.bottom),
+    controls: [...row.querySelectorAll('nav.traffic-ranges, select, .secondary-button, input:not([type=hidden])')]
+      .filter((one) => one.offsetParent).map(high),
+  };
+}"""
+
 
 class PanelLogsBrowser(PanelBrowserCase):
     def setUp(self) -> None:
@@ -36,6 +49,24 @@ class PanelLogsBrowser(PanelBrowserCase):
                             e => e.scrollWidth <= e.clientWidth)""")
                         )
                         page.click("[data-theme-toggle]")
+            page.close()
+
+    def test_the_first_row_is_one_from_page_to_page(self) -> None:
+        """The tabs lead to rows as high, with the same below them, so nothing seems to jump."""
+
+        for view, pages in (("panel", FIRST_ROWS), ("classic", FIRST_ROWS[1:])):
+            self.app.cookies.set("haprion_ui_view", view, domain="manager.example.com")
+            page = self.window(width=1900)
+            rows = set()
+            for path in pages:
+                with self.subTest(view=view, path=path):
+                    page.goto(SITE + path)
+                    page.wait_for_selector(".page-ranges-sticky")
+                    found = page.evaluate(ROW)
+                    self.assertEqual(set(found["controls"]), {34})
+                    rows.add((found["top"], found["height"], found["below"]))
+            if view == "panel":
+                self.assertEqual(len(rows), 1, rows)
             page.close()
 
     def test_request_and_filter(self) -> None:

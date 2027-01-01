@@ -55,11 +55,11 @@
           {% endif %}
           {% if first == 'panel' and certificate.interface %}<div><strong>Published to</strong><span>This manager</span></div>{% elif not certificate.exportable %}
           <div class="registry-detail-targets"><strong>{{ 'Requested for' if certificate.placeholder else 'Published to' }}</strong>
-            {% for target in certificate.targets %}
+            <div class="detail-list">{% for target in certificate.targets %}
             <span>{{ target.name }}{% if target.kind == 'receiver' %} <span class="target-kind">receiver</span> · {{ target.published_label }}{% if target.current is false %} <span class="warning-text">(older version)</span>{% endif %}{% if target.fetched_at %} · <span{% if target.published_at and not target.fetched_since_published %} class="warning-text" title="Before this copy was published"{% endif %}>{{ target.fetched_label }}</span>{% endif %}{% else %} <span class="target-kind">cluster</span>{% endif %}</span>
             {% else %}
             <span class="warning-text">No target is registered for this certificate.</span>
-            {% endfor %}
+            {% endfor %}</div>
           </div>
           {% endif %}
           {#
@@ -70,9 +70,9 @@
           #}
           {% if open and named_by %}
           <div class="registry-detail-targets registry-detail-names"><strong>{{ 'Used by' if first == 'panel' else 'Named by' }}</strong>
-            {% for line in named_by %}
+            <div class="detail-list">{% for line in named_by %}
             <span>{% if line.unread and line.proxy %}<a href="/{{ 'panel' if first == 'panel' else 'proxies' }}/{{ line.cluster }}/{{ line.proxy }}">{{ line.proxy }}</a> in {{ line.cluster }} could not be read{% elif line.unread %}Proxies of {{ line.cluster }} not read{% elif line.proxy %}<a href="/{{ 'panel' if first == 'panel' else 'proxies' }}/{{ line.cluster }}/{{ line.proxy }}">{{ line.proxy }}</a> <span class="target-kind">{{ line.cluster }}</span>{% if line.authority %} · {% if line.pool %}CA for pool <code>{{ line.pool }}</code>{% else %}CA in advanced config{% endif %}{% endif %}{% if line.note %} · <span class="named-stage">{{ line.note }}</span>{% endif %}{% else %}Default certificate of {{ line.cluster }}{% endif %}</span>
-            {% endfor %}
+            {% endfor %}</div>
           </div>
           {% endif %}
         </div>

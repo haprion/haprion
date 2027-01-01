@@ -175,6 +175,11 @@ class ReviewRow:
     accepted_by: str = ""
     accepted_at: object = None
 
+    def concerns(self, group: str) -> bool:
+        """Whether one of its marks is set in this group of the form."""
+
+        return any(BY_KEY[key].group == group for key in self.keys)
+
 
 @dataclass(frozen=True, slots=True)
 class ReviewCluster:
@@ -334,13 +339,13 @@ def gone(
     return {key for key in acks if key[0] in present and key[1] not in present[key[0]]}
 
 
-def row_keys(review: Review, cluster: str, name: str) -> tuple[str, ...] | None:
-    """The marks one row has now, or None where the page shows no such row."""
+def row_of(review: Review, cluster: str, name: str) -> ReviewRow | None:
+    """One object's row, or None where the page shows no such row."""
 
     for listed in review.clusters:
         if listed.cluster != cluster:
             continue
         for row in listed.rows:
             if row.name == name:
-                return row.keys
+                return row
     return None

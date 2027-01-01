@@ -14,6 +14,7 @@ kind of spawned process cannot quietly grow a second, weaker copy of it.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import functools
@@ -140,6 +141,53 @@ def retry_on_taken_port[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     return attempt
 
 
+def _takes_connections(process: sp.Popen[bytes], port: int) -> bool:
+    """Whether a connection to `port` is taken by this very process.
+
+    That something answers says nothing of who: a port another process holds
+    answers too, before this one has come to its own bind and given up on it.
+    How long that takes is the machine's: a tenth of a second was not enough on
+    one core (27-01-01). So a connection is made, and looked for among the
+    files the process has open.
+    """
+
+    try:
+        connection = socket.create_connection(("127.0.0.1", port), timeout=0.2)
+    except OSError:
+        return False
+    with connection:
+        ours = (port, int(connection.getsockname()[1]))
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and process.poll() is None:
+            if _taken(ours) & _sockets(process.pid):
+                return True
+            time.sleep(0.01)
+    return False
+
+
+def _taken(ports: tuple[int, int]) -> set[str]:
+    """The socket that took the connection, as /proc names it; `0` until it is taken."""
+
+    found = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        for line in Path(table).read_text(encoding="ascii").splitlines()[1:]:
+            fields = line.split()
+            if tuple(int(end.rsplit(":", 1)[1], 16) for end in fields[1:3]) == ports:
+                found.add(f"socket:[{fields[9]}]")
+    return found
+
+
+def _sockets(pid: int) -> set[str]:
+    """What the process has open; nothing of one on its way out, which may not be read."""
+
+    found = set()
+    with contextlib.suppress(FileNotFoundError, PermissionError, ProcessLookupError):
+        for name in Path(f"/proc/{pid}/fd").iterdir():
+            with contextlib.suppress(FileNotFoundError, PermissionError):
+                found.add(str(name.readlink()))
+    return found
+
+
 def start_haproxy(binary: str, arguments: list[str], port: int) -> sp.Popen[bytes]:
     """One HAProxy, bound to this run's lifetime and proved to be listening.
 
@@ -165,20 +213,9 @@ def start_haproxy(binary: str, arguments: list[str], port: int) -> sp.Popen[byte
         try:
             deadline = time.monotonic() + COMES_UP_WITHIN
             while time.monotonic() < deadline and process.poll() is None:
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                        pass
-                except OSError:
-                    time.sleep(0.05)
-                    continue
-                #
-                # Something answered; ours only if it is still there - a port
-                # another process holds answers too, while this HAProxy has
-                # already given up on it.
-                #
-                time.sleep(0.1)
-                if process.poll() is None:
+                if _takes_connections(process, port):
                     return process
+                time.sleep(0.05)
             if process.poll() is None:
                 raise AssertionError(f"nothing came up on port {port} within {COMES_UP_WITHIN}s")
             said.seek(0)
@@ -258,19 +295,9 @@ def old_tls_server(certificate: Path, key: Path, version: str) -> tuple[sp.Popen
         )
         deadline = time.monotonic() + COMES_UP_WITHIN
         while time.monotonic() < deadline and process.poll() is None:
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                    pass
-            except OSError:
-                time.sleep(0.05)
-                continue
-            #
-            # Something answered; ours only if it is still there - a port
-            # another test took answers too, while this server has exited.
-            #
-            time.sleep(0.05)
-            if process.poll() is None:
+            if _takes_connections(process, port):
                 return process, port
+            time.sleep(0.05)
         process.terminate()
         process.wait(timeout=5)
     raise AssertionError("openssl s_server did not come up on any of five ports")

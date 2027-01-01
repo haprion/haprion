@@ -84,10 +84,12 @@ class AHeldPortStopsTheSecondHaproxy(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
 
-    def _start(self, name: str, port: int, *, noreuseport: bool) -> subprocess.Popen[bytes]:
-        assert HAPROXY is not None
+    def _start(
+        self, name: str, port: int, *, noreuseport: bool, binary: str | None = HAPROXY
+    ) -> subprocess.Popen[bytes]:
+        assert binary is not None
         arguments = _configuration(self.root / f"{name}.cfg", port, noreuseport=noreuseport)
-        return spawned.start_haproxy(HAPROXY, arguments, port)
+        return spawned.start_haproxy(binary, arguments, port)
 
     def test_with_noreuseport_the_second_fails_to_bind(self) -> None:
         port = spawned.free_port()
@@ -119,6 +121,18 @@ class AHeldPortStopsTheSecondHaproxy(unittest.TestCase):
             held.listen()
             with self.assertRaises(spawned.PortTaken):
                 self._start("only", int(held.getsockname()[1]), noreuseport=True)
+
+    def test_one_slow_to_its_bind_is_not_taken_for_the_one_that_answers(self) -> None:
+        """On one core it came to its bind after a tenth of a second, and was said to be up (27-01-01)."""
+
+        slow = self.root / "haproxy-slow"
+        slow.write_text(f'#!/bin/sh\nsleep 0.5\nexec {HAPROXY} "$@"\n')
+        slow.chmod(0o755)
+        with socket.socket() as held:
+            held.bind(("127.0.0.1", 0))
+            held.listen()
+            with self.assertRaises(spawned.PortTaken):
+                self._start("slow", int(held.getsockname()[1]), noreuseport=True, binary=str(slow))
 
 
 class ATakenPortIsTriedAgain(unittest.TestCase):

@@ -384,10 +384,10 @@ a link you send works for somebody who has the other one.
 - *Next* is what the next publish leaves: the newest version with the saved changes over it. A yellow frame is a
   setting that does not run yet. A dashed frame is a draft, which does not go out until it is saved.
 - *−1*, *−2* and *−3* are the versions before the one that runs, counted in each cluster. A purple frame is a setting
-  that *Now* has otherwise; point at it to see what has changed since. *Diff* shows what that version changed, and
-  *Publish this version* goes back to it, in the same way as on *Versions*. You can read every setting there but not
-  change it, and there are no lamps or traffic, which belong to what runs. Proxies that are written by hand are not
-  shown.
+  that *Now* has otherwise; point at it to see what has changed since, or click on it on the open proxy. *Diff* shows
+  what that version changed: in every proxy, or in the one that is open, with a link to all of it. *Publish this
+  version* goes back to it, in the same way as on *Versions*. You can read every setting there but not change it, and
+  there are no lamps or traffic, which belong to what runs. Proxies that are written by hand are not shown.
 
 *Now* follows the machines by itself. *Next* does not change under you. If somebody else publishes or saves while you
 have it open, the rows stay as they are and a line at the bottom says what happened. *Show* brings the new settings in.
@@ -417,7 +417,8 @@ change has its yellow frame; going back without saving leads to where you were. 
 
 **Only reading.** Where a setting cannot be changed - in an earlier version, or when your role is *reader* - the same
 click on an open proxy shows it in a drawer, with the form's names: every address, rule, path limit and exception,
-which the cable only has room to count.
+which the cable only has room to count. A setting that differs has the colour of its frame there too, with both values,
+the older one first.
 
 **Publishing and deploying.** *Changes* in the header says how much is waiting, on every page. It lists what is saved and
 what is a draft, with the old value and the new. There you publish, deploy, or do both at once with *Publish & deploy*.
@@ -425,7 +426,8 @@ You stay on the page you were on.
 
 **The drawer.** *Changes*, a version's *Diff* and most small forms open in a drawer at the bottom of the window, over the
 page you came from. *Close* or Escape puts it away. Escape does nothing once you have written something in it, so that
-one key cannot lose your work.
+one key cannot lose your work. When you switch to another version, an open *Diff* or setting follows to that version, and
+closes where the version has none.
 
 **A request as a cable.** Click on a request in *Traffic logs* to see its way from the client to the server, and where the
 time went.

@@ -776,6 +776,10 @@ class Card:
     # What holds while nothing of it is set.
     #
     otherwise: str = ""
+    #
+    # A rule, a route or a backend: there is one, or there is not.
+    #
+    thing: bool = False
 
 
 #
@@ -858,14 +862,18 @@ def _pool_cards(form: Form, name: str, also: Mapping[str, str]) -> tuple[Card, .
         return ()
     first = name == pool_names(form)["0"]
     if first and form["handwritten_pool"]:
-        return (Card(name, otherwise=WRITTEN_BY_HAND),)
+        return (Card(name, otherwise=WRITTEN_BY_HAND, thing=True),)
     #
     # The address they are asked from is the proxy's own, and stands with its first pool.
     #
     both = {**form, **pool, "backend": name}
     checks = str(pool["health_type"])
     cards = [
-        Card(name, tuple(_listed(both, [key for key in BLOCKS["backend"] if key != "backend"], {})))
+        Card(
+            name,
+            tuple(_listed(both, [key for key in BLOCKS["backend"] if key != "backend"], {})),
+            thing=True,
+        )
     ]
     for block in ("connections", "health", "check", "timing"):
         group = GROUPS.get(block)
@@ -908,7 +916,7 @@ def cards(form: Form, part: str, also: Mapping[str, str] | None = None) -> tuple
         if route is None:
             return ()
         title = "Everything else" if name == "/" else name
-        return (Card(title, _card_rows(route, ROUTE_LABELS, ROUTE_WHILE, "route")),)
+        return (Card(title, _card_rows(route, ROUTE_LABELS, ROUTE_WHILE, "route"), thing=True),)
     if kind == "frontend":
         keys = [key for key in BLOCKS[kind] if key not in NAMED_BY_THE_ROW]
         first = Card("Frontend", tuple(_listed(form, keys, also)))
@@ -928,7 +936,7 @@ def cards(form: Form, part: str, also: Mapping[str, str] | None = None) -> tuple
     more: list[Card] = []
     if part == "access":
         more = [
-            Card(f"Rule {name}", _card_rows(rule, RULE_LABELS, RULE_WHILE, "rule"))
+            Card(f"Rule {name}", _card_rows(rule, RULE_LABELS, RULE_WHILE, "rule"), thing=True)
             for name, rule in _rules(form).items()
         ]
     if part == "headers":
@@ -939,6 +947,49 @@ def cards(form: Form, part: str, also: Mapping[str, str] | None = None) -> tuple
         ]
     nothing = group.summary(form)
     return (Card(group.title, tuple(found), nothing[:1].upper() + nothing[1:]), *more)
+
+
+#
+# What a label that is not listed would say, where that is not *Not set*.
+#
+UNLISTED = {
+    **{label: none for _second, label, none in PAIRS.values()},
+    **{FIELD_LABELS[key]: "None" for key in EXCEPTIONS},
+    RULE_LABELS["negate"]: "Off",
+    ROUTE_LABELS["keep"]: "Off",
+}
+
+
+def between(label: str, before: Sequence[str], after: Sequence[str]) -> tuple[str, str]:
+    """A listed row as it was and as it became; the first is empty where the second says both."""
+
+    none = UNLISTED.get(label, NOT_SET)
+    was, now = ([entry for entry in entries if entry != none] for entries in (before, after))
+    if max(len(was), len(now)) > 1:
+        return _lists(was, now, none) or (none, none)
+    return (*was, none)[0], (*now, none)[0]
+
+
+def backends(form: Form) -> tuple[str, ...]:
+    return tuple(_pools(form))
+
+
+def named_as(form: Form, like: Form) -> Form:
+    """The same settings, a pool that only has another name in `like` under that one."""
+
+    renamed, names = _same_pool(_pools(form), _pools(like)), pool_names(form)
+    if not renamed:
+        return form
+    first = names["0"]
+    return {
+        **form,
+        "backend": renamed.get(first, first) if form["backend"] else "",
+        "pools": [
+            {**pool, "backend": renamed.get(name, name)}
+            for pool in form["pools"]
+            for name in (names[str(pool["key"])],)
+        ],
+    }
 
 
 # - One proxy, and a version ---------------------------------------------------
@@ -1121,3 +1172,11 @@ def build(diff: Mapping[str, Any] | None) -> SettingsView | None:
     if "objects" not in diff:
         return SettingsView((), read=False)
     return SettingsView((*_proxies(diff["objects"]), *_parts(diff["parts"])), read=True)
+
+
+def of_proxy(view: SettingsView, name: str) -> tuple[SettingsView, frozenset[str]]:
+    """The rows of one proxy, and the names it has had: its own, and the one before."""
+
+    rows = tuple(row for row in view.rows if row.proxy == name)
+    before = {row.before for row in rows if row.setting == FIELD_LABELS["name"]}
+    return replace(view, rows=rows), frozenset({name, *before})

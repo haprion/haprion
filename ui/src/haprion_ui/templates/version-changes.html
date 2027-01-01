@@ -15,7 +15,10 @@
     <h2>{{ cluster.cluster }} · {{ version.version }}</h2>
     <p><span class="version-comment">{{ version.comment }}</span><span>{{ version.date }}</span>{% if version.requested_by and version.requested_by != '—' %}<span>{{ version.requested_by }}</span>{% endif %}</p>
   </header>
-  {% if changes is none or not changes.files %}
+  {% if alone %}<p class="version-changes-more"><a class="text-link" href="/history/{{ cluster.cluster }}/versions/{{ version.expected_commit }}"{% if first == 'panel' %} data-drawer{% endif %}>All of {{ version.version }}</a></p>{% endif %}
+  {% if alone and not settings.rows %}
+  <p class="table-note">This version did not change the proxy.</p>
+  {% elif changes is none or not changes.files and not alone %}
   {% include "_diff-files.html" %}
   {% else %}
   {% if settings.rows %}
@@ -27,7 +30,7 @@
   {% else %}
   <p class="table-note">{{ 'No setting was changed.' if settings.read else 'The settings of this version were not read. See Raw config.' }}</p>
   {% endif %}
-  {% include "_raw-config.html" %}
+  {% if changes.files %}{% include "_raw-config.html" %}{% endif %}
   {% endif %}
 </section>
 {% endblock %}

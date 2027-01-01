@@ -152,3 +152,138 @@ class StepsBack(PanelBrowserCase):
             self.assertLessEqual(page.evaluate(ACROSS), 0)
             page.keyboard.press("Escape")
             self.assertEqual(page.evaluate("document.activeElement.dataset.panelPart"), part)
+
+    # - What is open in the drawer turns with the lever -----------------------
+
+    def turned(self, page: Any, time: str, said: str) -> str:
+        """Step, and read the drawer once it says what it is to say."""
+
+        self.step(page, time)
+        page.wait_for_function(
+            "(said) => document.querySelector('.frame-drawer[open]')?.innerText.includes(said)",
+            arg=said,
+        )
+        return str(page.locator(".frame-drawer").inner_text())
+
+    def shut(self, page: Any, time: str) -> None:
+        self.step(page, time)
+        page.wait_for_selector(".frame-drawer:not([open])", state="attached")
+
+    def focused(self, page: Any) -> str:
+        return str(page.evaluate("document.activeElement.value || document.activeElement.tagName"))
+
+    def test_the_diff_follows_the_version_and_ends_with_it(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        page.wait_for_selector(".frame-drawer .setting-table")
+        self.assertIn("v4", page.locator(".frame-drawer").inner_text())
+        page.focus(LEVER.format("-2"))
+        said = self.turned(page, "-2", "v3")
+        self.assertIn("Rate limit", said)
+        self.assertNotIn("photos", said)
+        self.assertEqual(self.focused(page), "-2")
+        self.assertIn("photos", self.turned(page, "-1", "v4"))
+        self.shut(page, "next")
+        self.assertEqual(self.focused(page), "next")
+        self.assertEqual(len(self.gone), 1, "the page itself stays")
+
+    def test_the_diff_of_an_open_proxy_is_its_own_until_all_is_asked_for(self) -> None:
+        page = self.open("/panel/alpha/shop?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        drawer = page.locator(".frame-drawer")
+        drawer.get_by_text("This version did not change the proxy.").wait_for()
+        said = self.turned(page, "-2", "v3")
+        self.assertIn("Rate limit", said)
+        self.turned(page, "-1", "v4")
+        drawer.get_by_text("All of v4").click()
+        drawer.get_by_text("photos").first.wait_for()
+        self.assertIn("survey", self.turned(page, "-3", "v2"))
+        self.assertEqual(len(self.gone), 1)
+
+    def test_a_part_that_is_read_is_the_same_part_in_the_next_version(self) -> None:
+        page = self.open("/panel/alpha/shop?time=-1")
+        page.click("[data-panel-part=limits]")
+        page.wait_for_selector(".frame-drawer .panel-reading")
+        said = self.turned(page, "-3", "Not set")
+        self.assertRegex(said, r"Rate limit\s+Not set → 100")
+        marked = page.locator(".frame-drawer .panel-reading .is-since dt")
+        self.assertEqual(marked.all_inner_texts(), ["Rate limit", "Rate window"])
+        self.turned(page, "now", "100")
+        self.assertEqual(marked.count(), 0)
+        self.assertNotIn("have changed since", page.locator(".frame-drawer").inner_text())
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".frame-drawer:not([open])", state="attached")
+
+    def test_a_part_the_version_does_not_have_shuts_it(self) -> None:
+        page = self.open("/panel/alpha/photos?time=-1")
+        page.click("[data-panel-part=limits]")
+        page.wait_for_selector(".frame-drawer .panel-reading")
+        self.shut(page, "-2")
+        self.assertEqual(len(self.gone), 1, "the page itself stays")
+
+    def test_the_yaml_follows_and_is_shut_where_the_proxy_s_own_page_has_it(self) -> None:
+        page = self.open("/panel/alpha/shop?time=-1")
+        page.click("[data-panel-live=tools] >> text=YAML")
+        page.wait_for_selector(".frame-drawer .config-block")
+        self.assertIn("max_requests", page.locator(".frame-drawer").inner_text())
+        self.assertNotIn("max_requests", self.turned(page, "-3", "v2"))
+        self.shut(page, "now")
+
+    def test_a_reading_or_a_filter_leaves_what_is_open(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        page.wait_for_selector(".frame-drawer .setting-table")
+        page.evaluate("document.querySelector('.frame-drawer .setting-table').id = 'mine'")
+        self.poll(page)
+        self.chosen(page, lambda: page.fill(".panel-filter [name=q]", "shop"))
+        self.step(page, "-1")
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator("#mine").count(), 1)
+
+    def test_what_is_of_no_version_or_written_in_stays(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha h2 a")
+        page.wait_for_selector(".frame-drawer[open]")
+        before = page.locator(".frame-drawer").inner_text()
+        self.step(page, "-2")
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator(".frame-drawer").inner_text(), before)
+        page.click("#cluster-alpha >> text=Diff")
+        page.wait_for_selector(".frame-drawer .setting-table")
+        page.evaluate(
+            "document.querySelector('[data-drawer-content]')"
+            ".dispatchEvent(new Event('input', { bubbles: true }))"
+        )
+        self.step(page, "-1")
+        page.wait_for_timeout(200)
+        self.assertIn("v3", page.locator(".frame-drawer").inner_text())
+
+    def test_the_last_step_wins_over_an_answer_that_comes_late(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        page.wait_for_selector(".frame-drawer .setting-table")
+        held: list[Any] = []
+        page.route(f"**/history/alpha/versions/{'3' * 40}*", lambda route: held.append(route))
+        self.step(page, "-2")
+        page.wait_for_timeout(200)
+        self.assertEqual(len(held), 1)
+        self.turned(page, "-3", "v2")
+        held[0].fulfill(status=200, content_type="text/html", body="<main>late</main>")
+        page.wait_for_timeout(200)
+        self.assertIn("v2", page.locator(".frame-drawer").inner_text())
+        #
+        # Closed while the next one is on its way, it stays closed.
+        #
+        self.step(page, "-2")
+        page.click(".frame-drawer [data-close]")
+        held[-1].fulfill(status=200, content_type="text/html", body="<main>late</main>")
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator(".frame-drawer[open]").count(), 0)
+
+    def test_an_answer_that_fails_shuts_it_and_leaves_the_page(self) -> None:
+        page = self.open("/panel?time=-1")
+        page.click("#cluster-alpha >> text=Diff")
+        page.wait_for_selector(".frame-drawer .setting-table")
+        self.answering = lambda path: (500, "no") if path.startswith("/history/") else None
+        self.shut(page, "-2")
+        self.assertEqual(len(self.gone), 1)

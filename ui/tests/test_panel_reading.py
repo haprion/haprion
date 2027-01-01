@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import html as entities
 import re
 import unittest
@@ -9,11 +10,21 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
+import yaml
 from haprion.proxy_model import ModelError, load_proxy
 
-from haprion_ui import db, moments, setting_changes, view_choice
-from haprion_ui.form_groups import GROUPS, POOL_GROUPS
+from haprion_ui import (
+    db,
+    moments,
+    panel_proxy,
+    panel_reading,
+    panel_rows,
+    setting_changes,
+    view_choice,
+)
+from haprion_ui.form_groups import BLOCKS, GROUPS, POOL_GROUPS
 from haprion_ui.pages.panel import MOVED
+from haprion_ui.panel_reading import Step
 from haprion_ui.preview import fields_and_rest, pool_names
 from tests.panel_world import document
 from tests.test_login import configuration
@@ -68,9 +79,9 @@ class SettingsToBeRead(PanelTestCase):
         now = self.read(client, "/panel/alpha/shop/settings?part=backend%3Ashop")
         then = self.read(client, "/panel/alpha/shop/settings?time=-1&part=backend%3Ashop")
         self.assertIn("192.0.2.11:8080", now)
-        self.assertNotIn("192.0.2.11:8080", then)
+        self.assertIn("Servers 192.0.2.10:8080 Since then: 192.0.2.11:8080 added", then)
         then = self.read(client, "/panel/alpha/shop/settings?time=-1&part=limits")
-        self.assertIn("Since then: Rate limit", then)
+        self.assertIn("Rate limit Not set → 200", then)
         self.assertIn("No rate limit", then)
         self.alpha.save("shop", document("shop", servers=3))
         coming = self.read(client, "/panel/alpha/shop/settings?time=next&part=backend%3Ashop")
@@ -199,6 +210,22 @@ class SettingsToBeRead(PanelTestCase):
         self.alpha.nodes = {"node-a": (7, True), "node-b": (7, False)}
         self.assertIn(f"{MOVED} There is no proxy of this name.", self.read(client, limits))
 
+    def test_what_stands_with_the_first_backend_frames_it(self) -> None:
+        """The proxy's own PROXY protocol and source address are read there, so they are marked there."""
+
+        text = DOCUMENTS["database"]
+        other = text.replace("balance: leastconn", "balance: leastconn, proxy_protocol: v2")
+        self.assertNotEqual(text, other)
+        self.alpha.publish("operator", database=text)
+        self.alpha.publish("operator", database=other)
+        self.alpha.nodes = {"node-a": (8, True), "node-b": (8, False)}
+        client = self.open()
+        html = client.get("/panel/alpha/database?time=-1").text
+        frame = re.search(r'<a data-panel-part="to-0"[^>]*class="([^"]*)"', html)
+        self.assertIn("is-since", frame.group(1) if frame else "")
+        said = self.read(client, self.links(client, "/panel/alpha/database?time=-1")["to-0"][0])
+        self.assertIn("PROXY protocol Off → On", said)
+
     def test_what_is_not_there_is_not_found(self) -> None:
         client = self.open()
         for address in (
@@ -219,7 +246,176 @@ class SettingsToBeRead(PanelTestCase):
         self.assertEqual(answer.headers["location"], "/login")
 
 
+def step(kind: str, before: str, after: str) -> Step:
+    one, other = (fields_and_rest(text)[0] for text in (before, after))
+    if one is None or other is None:
+        raise ValueError("the form cannot read it")
+    return Step(kind, one, {}, other, {})
+
+
+def marks(part: str, *steps: Step) -> dict[str, tuple[str, str, str]]:
+    """What is marked of a part that is drawn as the first step has it before, or the last after."""
+
+    shown = steps[0].before if steps[0].kind == "since" else steps[-1].after
+    found = {}
+    for card in panel_reading.build(part, shown, {}, steps):
+        if card.kind:
+            found[card.title] = (card.kind, "", card.said)
+        for line in card.lines:
+            if line.kind:
+                found[f"{card.title}: {line.label}"] = (line.kind, line.before, line.after)
+    return found
+
+
+class WhatDiffers(unittest.TestCase):
+    """Each row that differs is marked as its frame is, with both values in the order of time."""
+
+    def test_the_last_step_that_changed_a_row_is_the_one_it_bears(self) -> None:
+        def shop(requests: int, window: str) -> str:
+            return document(
+                "shop", extra=f"rate_limit:\n  max_requests: {requests}\n  window: {window}\n"
+            )
+
+        first, second, third = shop(100, "10s"), shop(200, "20s"), shop(200, "30s")
+        self.assertEqual(
+            marks("limits", step("changed", first, second), step("draft", second, third)),
+            {
+                "Limits: Rate limit": ("changed", "100", "200"),
+                "Limits: Rate window": ("draft", "20s", "30s"),
+            },
+        )
+        self.assertEqual(
+            marks("limits", step("since", first, third))["Limits: Rate limit"],
+            ("since", "100", "200"),
+        )
+        self.assertEqual(marks("limits", step("since", first, first)), {})
+
+    def test_a_rule_that_came_or_went_says_so_and_their_order_too(self) -> None:
+        data = yaml.safe_load(FULL)
+        [writes] = data["deny_rules"]
+        other = {**writes, "name": "other"}
+        both = written({**data, "deny_rules": [writes, other]})
+        turned = written({**data, "deny_rules": [other, writes]})
+        self.assertEqual(
+            marks("access", step("since", written(data), both)),
+            {"Rule other": ("since", "", "Since then: Added")},
+        )
+        self.assertEqual(
+            marks("access", step("since", both, written(data))),
+            {"Rule other": ("since", "", "Since then: Removed")},
+        )
+        self.assertEqual(
+            marks("access", step("draft", both, turned)),
+            {"Rules": ("draft", "", "Draft: In another order: Rule other, Rule writes")},
+        )
+
+    def test_a_backend_under_another_name_is_the_same_one(self) -> None:
+        before = document("shop")
+        after = before.replace("  shop:", "  web:").replace("backend: shop", "backend: web")
+        named = {"Backend name": ("shop", "web")}
+        for part, kind in (("backend:shop", "since"), ("backend:web", "changed")):
+            title = part.partition(":")[2]
+            self.assertEqual(
+                marks(part, step(kind, before, after)),
+                {f"{title}: {label}": (kind, *values) for label, values in named.items()},
+            )
+        self.assertEqual(
+            marks("route:/", step("since", before, after)),
+            {"Everything else: Goes to": ("since", "shop", "web")},
+        )
+
+    def test_a_backend_that_is_gone_is_said_to_be(self) -> None:
+        data = yaml.safe_load(document("shop"))
+        more = copy.deepcopy(data)
+        more["backends"]["extra"] = {
+            **copy.deepcopy(data["backends"]["shop"]),
+            "servers": [{"host": "192.0.2.77", "port": 1}],
+        }
+        more["routes"].insert(0, {"path": "/x", "backend": "extra"})
+        self.assertEqual(
+            marks("backend:extra", step("since", written(more), written(data))),
+            {"extra": ("since", "", "Since then: Removed")},
+        )
+        self.assertEqual(
+            marks("route:prefix:/x", step("changed", written(data), written(more))),
+            {"/x": ("changed", "", "Not running yet: Added")},
+        )
+
+    def test_a_backend_written_by_hand_is_said_to_be_and_no_field_of_it(self) -> None:
+        data = yaml.safe_load(document("shop"))
+        by_hand = {
+            **data,
+            "backends": {"shop": {"servers": []}},
+            "advanced": "server s1 192.0.2.40:80 check\n",
+        }
+        for one, other, said in (
+            (data, by_hand, "Written in the advanced config"),
+            (by_hand, data, "Changed"),
+        ):
+            self.assertEqual(
+                marks("backend:shop", step("since", written(one), written(other))),
+                {"shop": ("since", "", f"Since then: {said}")},
+            )
+
+    def test_a_list_says_what_came_and_what_went(self) -> None:
+        before = document("shop", extra="allow_from:\n- office\n- 192.0.2.0/24\n")
+        after = document("shop", extra="allow_from:\n- office\n- 198.51.100.0/24\n")
+        self.assertEqual(
+            marks("access", step("since", before, after)),
+            {
+                "Access: Reachable from": (
+                    "since",
+                    "",
+                    "Since then: 198.51.100.0/24 added · 192.0.2.0/24 removed",
+                )
+            },
+        )
+        self.assertEqual(
+            marks("access", step("since", document("shop"), after)),
+            {"Access: Reachable from": ("since", "Everywhere", "office, 198.51.100.0/24")},
+        )
+
+
 class EveryField(unittest.TestCase):
+    def test_a_frame_on_the_cable_has_its_rows_in_the_drawer_and_no_other_has(self) -> None:
+        tried = 0
+        for name, data in documents().items():
+            before = written(data)
+            for place in places(data):
+                after = written(without(data, place))
+                try:
+                    load_proxy(data["name"], after.encode())
+                except ModelError:
+                    continue
+                for one, other in ((before, after), (after, before)):
+                    held = step("since", one, other)
+                    rows = {row.key for row in setting_changes.changed(one, other)}
+                    frames = {
+                        "frontend": bool(rows & {*BLOCKS["frontend"], *BLOCKS["tls"]}),
+                        **{
+                            key: bool(rows & {*BLOCKS[key], *panel_rows._KEYS.get(key, ())})
+                            for key, group in GROUPS.items()
+                            if key not in POOL_GROUPS
+                            and key != "tls"
+                            and held.before["protocol"] in group.protocols.split()
+                        },
+                    }
+                    now = panel_proxy._routes(held.after)
+                    for (match, path), said in panel_proxy._routes(held.before).items():
+                        if held.before["protocol"] in ("http", "https"):
+                            part = "/" if path == "/" else f"{match}:{path}"
+                            frames[f"route:{part}"] = now.get((match, path)) != said
+                    pools = panel_proxy._pools(held.after)
+                    first = bool(rows & panel_proxy.OF_THE_FIRST)
+                    for pool, values in panel_proxy._pools(held.before).items():
+                        frames[f"backend:{pool}"] = pools.get(pool) != values or first
+                        first = False
+                    for part, framed in frames.items():
+                        tried += framed
+                        with self.subTest(document=name, place=place, part=part):
+                            self.assertEqual(bool(marks(part, held)), framed)
+        self.assertGreater(tried, 300)
+
     def test_whatever_is_taken_out_of_a_document_is_seen_in_some_part(self) -> None:
         """As `EveryFieldIsNamed` holds a version's *Changes* to it."""
 

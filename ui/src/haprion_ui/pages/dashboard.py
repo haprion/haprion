@@ -666,6 +666,17 @@ def version_changes(request: Request, cluster: str, commit: str) -> Response:
         return HTMLResponse("Not found", status_code=404)
     with request.app.state.pool.connection() as connection:
         found = db.read_version_diff(connection, cluster=cluster, commit=commit)
+    changes, settings = version_changes_view.build(found), setting_changes.build(found)
+    #
+    # One proxy's alone, where that is the page it was asked from (B643). A diff
+    # kept without the documents does not say whose a setting is: it is shown whole.
+    #
+    only = request.query_params.get("proxy", "")
+    alone = False
+    if only and changes is not None and settings is not None and settings.read:
+        alone = True
+        settings, names = setting_changes.of_proxy(settings, only)
+        changes = version_changes_view.of_proxies(changes, names)
     return TEMPLATES.TemplateResponse(
         request,
         "version-changes.html",
@@ -677,8 +688,9 @@ def version_changes(request: Request, cluster: str, commit: str) -> Response:
             "section": "history",
             "cluster": shown[0],
             "version": shown[1],
-            "changes": version_changes_view.build(found),
-            "settings": setting_changes.build(found),
+            "changes": changes,
+            "settings": settings,
+            "alone": alone,
             "demo_fixture": config.demo_fixture,
         },
     )

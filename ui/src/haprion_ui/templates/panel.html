@@ -54,7 +54,7 @@
         <h2><a href="/clusters/{{ rack.cluster }}/facts" data-drawer>{{ rack.cluster }}</a></h2>
         <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
         {% include "_panel-chips.html" %}
-        <span class="panel-rack-actions">{% if asked.back %}{% if rack.then and rack.history.configured %}{% with cluster = rack.history, version = rack.then, running = rack.job, return_to = rack.publishes_to %}{% include "_version-actions.html" %}{% endwith %}{% endif %}{% elif editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}" data-drawer>{{ rack.action }}</a>{% endif %}</span>
+        <span class="panel-rack-actions">{% if asked.back %}{% if rack.then and rack.history.configured %}{% with cluster = rack.history, version = rack.then, running = rack.job, return_to = rack.publishes_to, only = asked.proxy[1] if asked.proxy else '' %}{% include "_version-actions.html" %}{% endwith %}{% endif %}{% elif editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}" data-drawer>{{ rack.action }}</a>{% endif %}</span>
       </header>
       {% block columns scoped %}<div class="panel-row panel-columns">
         <div class="panel-left"></div>

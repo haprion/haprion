@@ -12,6 +12,7 @@ from unittest import mock
 
 from haprion_ui import version_changes
 from haprion_ui.templates import STATIC_DIRECTORY
+from tests.panel_world import document
 from tests.test_history import reading
 from tests.test_login import LoginTestCase, configuration
 from tests.test_setting_changes import SITE
@@ -163,6 +164,68 @@ class ThePage(LoginTestCase):
         response, _ = self.page(path, kept=bare)
         self.assertIn("The settings of this version were not read.", response.text)
         self.assertNotIn("setting-table", response.text)
+
+    def test_one_proxy_s_alone_with_the_way_to_all_of_it(self) -> None:
+        """Asked from that proxy's own page; *Versions* asks for none (B643)."""
+
+        path = f"/history/alpha/versions/{2:040d}"
+        objects: Any = DIFF["objects"]
+        kept = {
+            **DIFF,
+            "objects": [*objects, {**objects[0], "name": "site"}],
+            "files": [
+                {"path": f"managed/proxies/{name}.yaml", "added": 1, "removed": 0, "lines": ["+x"]}
+                for name in ("app", "site")
+            ],
+        }
+        every = f'<a class="text-link" href="{path}">All of v2</a>'
+        text = self.page(f"{path}?proxy=app", kept=kept)[0].text
+        self.assertIn('data-label="Proxy"><strong>app<', text)
+        self.assertNotIn('data-label="Proxy"><strong>site<', text)
+        self.assertNotIn("Network description", text)
+        self.assertIn("Raw config · 1 file", " ".join(text.split()))
+        self.assertNotIn("managed/proxies/site.yaml", text)
+        self.assertIn(every, text)
+
+        text = self.page(path, kept=kept)[0].text
+        self.assertIn('data-label="Proxy"><strong>site<', text)
+        self.assertNotIn("All of v2", text)
+
+        for nobody in ("none", "<b>x</b>", "Cluster-x"):
+            text = self.page(f"{path}?proxy={nobody}", kept=kept)[0].text
+            self.assertIn("This version did not change the proxy.", text)
+            self.assertNotIn("setting-table", text)
+            self.assertIn(every, text)
+            self.assertNotIn(f"{nobody} ", text)
+
+        # Without the documents nobody knows whose a change is: all of it is there.
+        bare = {key: value for key, value in kept.items() if key not in ("objects", "parts")}
+        text = self.page(f"{path}?proxy=app", kept=bare)[0].text
+        self.assertIn("The settings of this version were not read.", text)
+        self.assertIn("managed/proxies/site.yaml", text)
+        text = self.page(f"{path}?proxy=app", kept=None)[0].text
+        self.assertIn("Not fetched yet", text)
+
+    def test_a_proxy_under_a_new_name_has_the_files_of_both(self) -> None:
+        objects = [
+            {"name": name, "before": before, "after": after, "left_out": False}
+            for name, before, after in (
+                ("shop", document("shop"), None),
+                ("store", None, document("shop").replace("name: shop", "name: store")),
+            )
+        ]
+        files = [
+            {"path": f"managed/proxies/{name}.yaml", "added": 1, "removed": 0, "lines": ["+x"]}
+            for name in ("shop", "store", "other")
+        ]
+        text = self.page(
+            f"/history/alpha/versions/{2:040d}?proxy=store",
+            kept={"files": files, "objects": objects, "parts": []},
+        )[0].text
+        self.assertIn('<span class="was">shop</span>', text)
+        self.assertIn("managed/proxies/shop.yaml", text)
+        self.assertIn("managed/proxies/store.yaml", text)
+        self.assertNotIn("managed/proxies/other.yaml", text)
 
     def test_a_diff_not_fetched_yet_says_so(self) -> None:
         response, _ = self.page(f"/history/alpha/versions/{2:040d}", kept=None)

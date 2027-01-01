@@ -8,12 +8,13 @@ so the template can colour them, and adds up the counts for the heading.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from haprion import version_compare
 from haprion.object_manifest import REPOSITORY_PATH as MANIFEST_PATH
+from haprion.objects import PROXY_PREFIX
 
 type LineKind = Literal["hunk", "add", "del", "ctx"]
 
@@ -98,6 +99,19 @@ def build(diff: Mapping[str, Any] | None) -> ChangesView | None:
         added=sum(item.added for item in files),
         removed=sum(item.removed for item in files),
         truncated=diff.get("truncated") is True,
+    )
+
+
+def of_proxies(changes: ChangesView, names: Collection[str]) -> ChangesView:
+    """The files these proxies are written in, and no other."""
+
+    paths = {f"{PROXY_PREFIX}{name}.yaml" for name in names}
+    files = tuple(file for file in changes.files if {file.path, file.old_path} & paths)
+    return ChangesView(
+        files=files,
+        added=sum(file.added for file in files),
+        removed=sum(file.removed for file in files),
+        truncated=changes.truncated,
     )
 
 

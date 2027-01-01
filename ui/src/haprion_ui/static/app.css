@@ -831,6 +831,7 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .version-changes { display: grid; gap: 14px; min-width: 0; }
 .version-changes-head h2 { margin: 0; color: var(--text-strong); font-size: 16px; }
 .version-changes-head p { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.version-changes-more { margin: 8px 0 0; font-size: 14px; }
 .version-changes-head .version-comment { color: var(--text-primary); }
 .diff-file { min-width: 0; }
 .diff-file h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 6px; font-size: 12px; font-weight: 600; }
@@ -3475,7 +3476,14 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-reading > p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 .panel-reading h2 { margin: 20px 0 8px; font-size: 15px; }
 .panel-reading section > p { margin: 0; color: var(--muted); font-size: 14px; }
-.panel-reading dl { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 7px 20px; margin: 0; font-size: 14px; }
+.panel-reading dl { margin: 0; font-size: 14px; }
+.panel-reading dl > div { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 0 20px; padding: 3px 0 4px; }
+/* What differs, in the colour of its frame on the cable; the words stay in line with the others. */
+.panel-reading :is(dl > div, p):is(.is-since, .is-changed, .is-draft) { --mark: var(--legend-waits); margin-left: -13px; padding-left: 10px; border-left: 3px solid var(--mark); background: color-mix(in srgb, var(--mark) 13%, transparent); }
+.panel-reading :is(dl > div, p).is-since { --mark: var(--rack-since); }
+.panel-reading :is(dl > div, p).is-draft { border-left-style: dashed; }
+.panel-reading p.panel-reading-mark { margin-bottom: 6px; padding-block: 3px; color: var(--text-strong); }
+.panel-reading .was, .panel-reading .arrow { display: inline; color: var(--muted); }
 .panel-reading dt { color: var(--muted); }
 .panel-reading dd { margin: 0; color: var(--text-strong); }
 .panel-reading dd span { display: block; overflow-wrap: anywhere; white-space: pre-line; }

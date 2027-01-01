@@ -8,6 +8,9 @@
   const channel = window.haproxyUi.channel();
   let opener;
   let written = false;
+  // The page that is shown or on its way, and what asked for it.
+  let shown = null;
+  let asker;
   //
   // What was asked for last. An answer waits for its scripts, and by then the
   // drawer may have been closed or be about something else.
@@ -35,30 +38,39 @@
       document.head.append(script);
     });
 
-  const put = (children, from) => {
+  // `still`: put in the place of what was open, by something else than what is in the drawer.
+  const put = (children, from, still) => {
     // Another kind of the same form has what was written in the first.
     const further = content.contains(from);
     if (!further) opener = from;
     written = further && written;
+    const inside = drawer.contains(document.activeElement);
+    const { scrollTop } = drawer;
     content.replaceChildren(...children);
     if (!drawer.open) drawer.show();
-    drawer.scrollTop = 0;
+    drawer.scrollTop = still ? scrollTop : 0;
     content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
-    (content.querySelector("[autofocus]") || close).focus();
+    if (!still || inside) (content.querySelector("[autofocus]") || close).focus();
   };
 
   // All at once: a drawer opened again right away is not the one that was left.
   const leave = () => {
+    const there = document.activeElement;
+    const away = there !== document.body && !drawer.contains(there);
+    shut();
+    // The opener is gone when the page was redrawn behind the drawer, and a reader who went on is left where they are.
+    if (opener?.isConnected && !away) opener.focus({ preventScroll: true });
+  };
+  const shut = () => {
+    shown = null;
     drawer.close();
     turn += 1;
     channel.cancel();
     content.replaceChildren();
-    // The opener is gone when the page was redrawn behind the drawer.
-    if (opener.isConnected) opener.focus({ preventScroll: true });
   };
 
   // Shows the answer, or says that it is a page of its own.
-  const show = async (answer, from, mine) => {
+  const show = async (answer, from, mine, still = false) => {
     const parsed = !answer.redirected && answer.page();
     const main = parsed && parsed.querySelector("main");
     if (!main || parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) return false;
@@ -66,7 +78,7 @@
     if (mine !== turn) return true;
     main.querySelectorAll("script").forEach((script) => script.remove());
     window.haproxyUi.updateChanges(parsed);
-    put(main.childNodes, from);
+    put(main.childNodes, from, still);
     return true;
   };
 
@@ -108,6 +120,8 @@
 
   // A change of form (for instance, a different kind of certificate) stays here too.
   const openPage = async (href, from) => {
+    shown = href;
+    asker = from;
     turn += 1;
     const mine = turn;
     try {
@@ -120,12 +134,44 @@
   };
   window.haproxyUi.openDrawer = openPage;
 
+  //
+  // The page behind has turned to another version, and what is open here turns
+  // with it. `to` is given the address that is open and says the one in its
+  // place, with what opens it there; null where there is none, and nothing for
+  // a page that is of no version. What is written here is never taken away.
+  //
+  window.haproxyUi.turnDrawer = async (to) => {
+    if (!shown || written) return;
+    const now = new URL(shown, location.href);
+    const next = to(now);
+    if (next === undefined || next?.href === now.href) return;
+    if (!next) {
+      shut();
+      return;
+    }
+    const still = drawer.open;
+    const from = next.from || (still ? opener : asker);
+    shown = next.href;
+    turn += 1;
+    const mine = turn;
+    try {
+      const answer = await channel.ask(next.href);
+      const put = answer.ok && (await show(answer, from, mine, still));
+      if (mine !== turn) return;
+      if (put) follow(answer.page(), next.href, mine);
+      else shut();
+    } catch (error) {
+      if (mine === turn && !window.haproxyUi.superseded(error)) shut();
+    }
+  };
+
   document.addEventListener("click", (event) => {
     const link = event.target.closest("a[data-drawer]");
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     // A request already on the page may have left the log by the next read.
     if (link.hash && link.getAttribute("href") === link.hash) {
+      shown = null;
       turn += 1;
       channel.cancel();
       const detail = document.getElementById(link.hash.slice(1))?.cloneNode(true);
@@ -156,6 +202,7 @@
       form.removeAttribute("data-drawer");
       form.requestSubmit(event.submitter);
     };
+    shown = null;
     turn += 1;
     const mine = turn;
     try {

@@ -253,6 +253,38 @@ class Cluster:
             datetime.now(UTC),
         )
 
+    def version_diff(self, commit: str) -> dict[str, Any] | None:
+        """What the poller keeps of a version: the proxies it changed, and a file for each."""
+
+        version = next((one for one in self.versions if commit_of(one) == commit), None)
+        if version is None:
+            return None
+        before, after = self.versions.get(version - 1, {}), self.versions[version]
+        names = [name for name in sorted({*before, *after}) if before.get(name) != after.get(name)]
+        return {
+            "files": [
+                {
+                    "path": f"managed/proxies/{name}.yaml",
+                    "old_path": None,
+                    "status": "modified",
+                    "added": 1,
+                    "removed": 0,
+                    "lines": [f"+# {name}"],
+                }
+                for name in names
+            ],
+            "objects": [
+                {
+                    "name": name,
+                    "before": before.get(name),
+                    "after": after.get(name),
+                    "left_out": False,
+                }
+                for name in names
+            ],
+            "parts": [],
+        }
+
     def network(self) -> db.ClusterNetwork:
         result = {
             "editable": True,
@@ -433,6 +465,9 @@ class World:
             "read_version_objects": lambda _c, *, cluster, commit: self.clusters[
                 cluster
             ].version_objects(commit),
+            "read_version_diff": lambda _c, *, cluster, commit: self.clusters[cluster].version_diff(
+                commit
+            ),
             "cluster_drafts": lambda _c, cluster: list(self.clusters[cluster].layers),
             "live_drafts": lambda _c, clusters: [
                 row for name in clusters for row in self.clusters[name].layers

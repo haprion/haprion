@@ -21,8 +21,9 @@ from haprion.own_listener import HTTP_PORTS
 
 from haprion_ui import preview
 from haprion_ui.editor import PoolFields
-from haprion_ui.form_groups import BLOCKS, GROUPS, LISTEN_POLICIES, waf_exception_count
+from haprion_ui.form_groups import BLOCKS, GROUPS, LISTEN_POLICIES, POOL_BLOCKS, waf_exception_count
 from haprion_ui.objects import ObjectView
+from haprion_ui.panel_reading import Step
 from haprion_ui.panel_rows import (
     MODULES,
     TLS_VERSIONS,
@@ -130,6 +131,10 @@ class Opened:
     # That there is more to it than the form has, which is among `said` too.
     #
     beyond: tuple[str, ...] = ()
+    #
+    # The settings it is held against, as the marks on the cable are.
+    #
+    steps: tuple[Step, ...] = ()
     #
     # Which settings these are, for a page that was opened from older ones.
     #
@@ -337,6 +342,12 @@ def _boxes(
 # - The branches --------------------------------------------------------------
 
 _POOL = frozenset(PoolFields.model_fields) - {"backend", *BLOCKS["headers"]}
+#
+# What stands with the backend and is the proxy's own: with its first one.
+#
+OF_THE_FIRST = frozenset(key for block in POOL_BLOCKS for key in BLOCKS[block]) - frozenset(
+    PoolFields.model_fields
+)
 
 
 def _pools(form: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -406,27 +417,33 @@ class Steps:
         return found[-1] if found else ""
 
 
-def _steps(around: Surroundings, drawn: Drawn, read: Callable[[Mapping[str, Any]], Said]) -> Steps:
-    def of(view: ObjectView | None) -> Said | None:
-        form = around.form(view) if view is not None and view.readable else None
-        return None if form is None else read(form)
+def _held(around: Surroundings, drawn: Drawn) -> tuple[tuple[str, ObjectView, ObjectView], ...]:
+    """Each step what is drawn has come by, or what has come after it: how it is marked, and its two sides."""
 
-    versions, own = drawn.versions, read(drawn.form or {})
+    versions = drawn.versions
+    running, coming, draft = versions.running, versions.coming, versions.draft
+    found: list[tuple[str, ObjectView | None, ObjectView | None]] = []
     if around.then:
-        now = of(versions.running)
-        return Steps(own, () if now is None else (("since", own, now),))
-    if not around.next:
-        return Steps(own, ())
-    running, coming = of(versions.running), of(versions.coming)
-    pairs = [("changed", running, coming)]
-    if versions.draft is not None:
-        pairs.append(("draft", running if versions.coming is None else coming, own))
+        found.append(("since", versions.shown, running))
+    elif around.next:
+        found.append(("changed", running, coming))
+        if draft is not None:
+            found.append(("draft", running if coming is None else coming, versions.shown))
+    return tuple(
+        (kind, before, after)
+        for kind, before, after in found
+        if before is not None and after is not None and before.readable and after.readable
+    )
+
+
+def _steps(around: Surroundings, drawn: Drawn, read: Callable[[Mapping[str, Any]], Said]) -> Steps:
     return Steps(
-        own,
+        read(drawn.form or {}),
         tuple(
-            (name, before, after)
-            for name, before, after in pairs
-            if before is not None and after is not None
+            (kind, read(before), read(after))
+            for kind, one, other in _held(around, drawn)
+            if (before := around.form(one)) is not None
+            and (after := around.form(other)) is not None
         ),
     )
 
@@ -444,6 +461,12 @@ def _branches(
     keys = {pool: key for key, pool in preview.pool_names(edited).items()}
     there = _routes(edited)
     routes, pools = _steps(around, drawn, _routes), _steps(around, drawn, _pools)
+    first, firsts = preview.pool_names(form)["0"], drawn.change(OF_THE_FIRST)[0]
+    changes = {
+        pool: "draft" if "draft" in kinds else next(filter(None, kinds), "")
+        for pool in pools.own
+        for kinds in ((pools.change(pool), firsts if pool == first else ""),)
+    }
     order = [*(route for route in routes.own if route != DEFAULT), DEFAULT]
     route = path.route if path else None
     hit = (route.match, _path(route.path)) if route else None
@@ -479,7 +502,7 @@ def _branches(
                 else "",
                 lights=Lights(tuple(lamp for lamp in row.lamps if lamp.pool == pool), MOST_LAMPS),
                 change=routes.change(key),
-                backend_change=pools.change(pool) if pool else "",
+                backend_change=changes.get(pool, ""),
                 hit=None if hit is None else hit == key,
             )
         )
@@ -499,18 +522,17 @@ def _about(view: ObjectView) -> tuple[str, str]:
     )
 
 
-def _also(drawn: Drawn) -> dict[str, str]:
+def _also(view: ObjectView, form: Mapping[str, Any]) -> dict[str, str]:
     """The addresses behind the names, and the TLS a proxy that says nothing takes from its VIP."""
 
-    view, form = drawn.versions.shown, drawn.form or {}
     found = {}
     if view.addresses:
         vip, source = view.addresses.vip, view.addresses.source
         named = "" if _text(form, "vip") else view.addresses.vip_name
         found["vip"] = ", ".join(filter(None, (named, vip.address)))
         found["source"] = source.address if source else ""
-    if not _text(form, "listen_tls_policy"):
-        found["listen_tls_policy"] = LISTEN_POLICIES.get(drawn.vip_tls, "")
+        if not _text(form, "listen_tls_policy"):
+            found["listen_tls_policy"] = LISTEN_POLICIES.get(view.addresses.vip_tls, "")
     return {key: said for key, said in found.items() if said}
 
 
@@ -573,7 +595,13 @@ def opened(
         tools=tuple(tools),
         notes=tuple(note for note in (moved, *apart, *(mark.text for mark in marks)) if note),
         form=drawn.form,
-        also=_also(drawn),
+        also=_also(view, drawn.form or {}),
+        steps=tuple(
+            Step(kind, before, _also(one, before), after, _also(other, after))
+            for kind, one, other in _held(around, drawn)
+            if (before := around.form(one)) is not None
+            and (after := around.form(other)) is not None
+        ),
         beyond=beyond,
         of=drawn.said,
     )

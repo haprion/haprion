@@ -57,6 +57,8 @@
   let wished = false;
   // And whether that was another filter.
   let sifted = false;
+  // Or another time, which what is open in the drawer turns to as well.
+  let turned = false;
 
   //
   // *Next*, and the newest version could not be read: the answer says nothing
@@ -587,6 +589,8 @@
         const [chosen, filtered] = [wished, sifted];
         wished = sifted = false;
         apply(fresh, chosen, filtered);
+        if (turned) ui.turnDrawer(turnedTo);
+        turned = false;
       })
       .catch((error) => {
         superseded = ui.superseded(error);
@@ -614,6 +618,35 @@
     // A hidden tab is nobody watching; it asks when it is looked at again.
     if (document.hidden || questioned()) return;
     ask(window.location.href);
+  };
+
+  //
+  // What is open in the drawer, in the version the racks now show: what that
+  // version changed, or the same part of the same proxy. Null where it has none.
+  //
+  const turnedTo = ({ href, pathname, searchParams }) => {
+    const time = timeField().value;
+    const version = pathname.match(/^\/history\/([^/]+)\/versions\/[^/]+$/);
+    if (version) {
+      const from = rackIn(document, version[1])?.querySelector('.version-actions a[href^="/history/"]');
+      if (!from) return null;
+      const to = new URL(from.href);
+      // The reader went on from one proxy to all of the version.
+      if (!searchParams.has("proxy")) to.searchParams.delete("proxy");
+      return { href: to.href, from };
+    }
+    const part = pathname.match(/^\/panel\/[^/]+\/[^/]+\/(settings|yaml)$/);
+    if (!part) return undefined;
+    if (part[1] === "yaml" && !time.startsWith("-")) return null;
+    const to = new URL(href);
+    to.searchParams.delete("of");
+    if (time === "now") to.searchParams.delete("time");
+    else to.searchParams.set("time", time);
+    const from = Array.from(document.querySelectorAll("[data-panel-rack] a[data-drawer], [data-panel-live=tools] a[data-drawer]")).find((link) => {
+      const there = new URL(link.href);
+      return there.pathname === to.pathname && there.searchParams.get("part") === to.searchParams.get("part");
+    });
+    return { href: to.href, from };
   };
 
   const address = () => {
@@ -689,7 +722,10 @@
       return;
     }
     const time = pressed && pressed.name === "time";
-    if (time) timeField().value = pressed.value;
+    if (time) {
+      turned ||= timeField().value !== pressed.value;
+      timeField().value = pressed.value;
+    }
     choose(!time);
   });
   document.addEventListener("click", (event) => {

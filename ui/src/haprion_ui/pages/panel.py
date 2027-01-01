@@ -24,8 +24,8 @@ from haprion_ui import (
     next_version,
     objects,
     panel,
+    panel_reading,
     proxies,
-    setting_changes,
     traffic_summary,
     view_choice,
 )
@@ -364,12 +364,21 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
     rack = context["panel"].racks[0]
     opened = rack.opened
     part = request.query_params.get("part", "")
-    cards = setting_changes.cards(opened.form, part, opened.also) if opened and opened.form else ()
+    cards = (
+        panel_reading.build(part, opened.form, opened.also, opened.steps)
+        if opened and opened.form
+        else ()
+    )
     was = request.query_params.get("of", "")
     moved = bool(was) and was != (opened.of if opened else "")
     if not cards and not moved:
         raise HTTPException(status_code=404)
     boxes, beyond = (opened.boxes, opened.beyond) if opened else ((), ())
+    marked = {card.kind for card in cards} | {line.kind for card in cards for line in card.lines}
+    marked.discard("")
+    #
+    # Of what no row here shows, such as the address saved for a server's name.
+    #
     changed = next((box.module.changed for box in boxes if box.module.key == part), "")
     notes = (
         MOVED if moved else "",
@@ -380,7 +389,7 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
         else ""
         if cards
         else "This part is not there any more.",
-        changed,
+        "" if marked else changed,
         *beyond,
     )
     return TEMPLATES.TemplateResponse(
@@ -391,6 +400,7 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
             "cluster": cluster,
             "name": name,
             "cards": cards,
+            "marked": marked,
             "notes": tuple(note for note in notes if note),
         },
     )

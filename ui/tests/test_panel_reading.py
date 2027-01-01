@@ -11,12 +11,13 @@ from typing import Any
 
 from haprion.proxy_model import ModelError, load_proxy
 
-from haprion_ui import moments, setting_changes
+from haprion_ui import db, moments, setting_changes, view_choice
 from haprion_ui.form_groups import GROUPS, POOL_GROUPS
+from haprion_ui.pages.panel import MOVED
 from haprion_ui.preview import fields_and_rest, pool_names
 from tests.panel_world import document
 from tests.test_login import configuration
-from tests.test_panel import DOCUMENTS, PanelTestCase, words
+from tests.test_panel import DOCUMENTS, LIMITED, PanelTestCase, words
 from tests.test_setting_changes import FULL, documents, places, without, written
 
 LINK = re.compile(r'<a data-panel-part="([^"]+)"[^>]* href="([^"]*)"( data-drawer)?')
@@ -154,6 +155,45 @@ class SettingsToBeRead(PanelTestCase):
         client = self.open(role="reader")
         said = self.read(client, "/panel/alpha/shop/settings?part=limits")
         self.assertIn("Advanced config also applies here.", said)
+
+    def test_a_path_that_ends_with_a_slash_is_found_from_the_cable(self) -> None:
+        self.alpha.publish("operator", full=FULL.replace("path: /old,", "path: /old/,"))
+        self.alpha.nodes = {"node-a": (7, True), "node-b": (7, False)}
+        client = self.open(role="reader")
+        route = self.links(client, "/panel/alpha/full")["route-0"][0]
+        self.assertIn("Redirect to https://example.net/new", self.read(client, route))
+        client = self.open()
+        route = self.links(client, "/panel/alpha/full")["route-0"][0]
+        client.cookies.set(view_choice.COOKIE, "panel", domain="manager.example.com")
+        cards = re.findall(
+            r'<details class="rule-card"( open)? data-route data-group="([^"]+)"',
+            client.get(route).text,
+        )
+        self.assertIn((" open", "route:prefix:/old"), cards)
+
+    def test_it_says_when_it_is_not_what_the_cable_was_drawn_with(self) -> None:
+        """*Next* stands still under its reader, and the drawer is read when it is opened."""
+
+        self.alpha.save("shop", document("shop", servers=2, extra=LIMITED))
+        client = self.open(role="reader")
+        links = self.links(client, "/panel/alpha/shop?time=next")
+        limits, backend = links["limits"][0], links["to-0"][0]
+        self.assertNotIn(MOVED, self.read(client, limits))
+        self.alpha.save("shop", document("shop"), stage=db.DRAFT)
+        said = self.read(client, limits)
+        self.assertIn(MOVED, said)
+        self.assertIn("No rate limit", said)
+        self.alpha.save(
+            "shop",
+            document("shop").replace("shop:", "web:").replace("backend: shop", "backend: web"),
+            stage=db.DRAFT,
+        )
+        said = self.read(client, backend)
+        self.assertIn(f"{MOVED} This part is not there any more.", said)
+        self.alpha.layers = []
+        self.alpha.publish("operator", shop=None)
+        self.alpha.nodes = {"node-a": (7, True), "node-b": (7, False)}
+        self.assertIn(f"{MOVED} There is no proxy of this name.", self.read(client, limits))
 
     def test_what_is_not_there_is_not_found(self) -> None:
         client = self.open()

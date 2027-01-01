@@ -893,9 +893,18 @@ def cards(form: Form, part: str, also: Mapping[str, str] | None = None) -> tuple
     if kind == "backend":
         return _pool_cards(form, which, also)
     if kind == "route":
-        match, _, path = which.partition(":")
-        name = which if which == "/" else f"{path} (exact)" if match == "exact" else path
-        route = _routes(form).get(name)
+        #
+        # As the cable names it: without the slash a document may end its path with.
+        #
+        name, route = next(
+            (
+                (name, route)
+                for name, route in _routes(form).items()
+                if which
+                == (name if name == "/" else f"{route['match']}:{route['path'].rstrip('/') or '/'}")
+            ),
+            ("", None),
+        )
         if route is None:
             return ()
         title = "Everything else" if name == "/" else name

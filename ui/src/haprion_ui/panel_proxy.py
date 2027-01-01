@@ -130,6 +130,10 @@ class Opened:
     # That there is more to it than the form has, which is among `said` too.
     #
     beyond: tuple[str, ...] = ()
+    #
+    # Which settings these are, for a page that was opened from older ones.
+    #
+    of: str = ""
 
     @property
     def height(self) -> int:
@@ -281,7 +285,7 @@ def _frontend(
             change=change or kind,
             changed=words,
             mark=tls.mark,
-            href=around.edits(view.name) if drawn.editing else around.reads(view.name, "frontend"),
+            href=around.edits(view.name) if drawn.editing else around.reads(drawn, "frontend"),
         ),
         (*names, spoken, f"VIP {vip}" if vip else ""),
     )
@@ -301,7 +305,7 @@ def _boxes(
                 key,
                 accepted=accepted,
                 mark=mark,
-                otherwise=around.reads(row.name, key),
+                otherwise=around.reads(drawn, key),
             )
         group = GROUPS[key]
         applies = _text(form, "protocol") in group.protocols.split()
@@ -315,7 +319,7 @@ def _boxes(
             look="closed" if said and key == "maintenance" else "set" if said else "none",
             change=change,
             changed=changed,
-            href=around.edits(row.name, open=key) if drawn.editing else around.reads(row.name, key),
+            href=around.edits(row.name, open=key) if drawn.editing else around.reads(drawn, key),
         )
 
     found = [_frontend(around, drawn, of("tls"), form, row.name_change)]
@@ -466,11 +470,11 @@ def _branches(
                 redirect=location.partition("://")[2] or location,
                 href=around.edits(name, **({"open": group} if key in there else {}))
                 if drawn.editing and site
-                else around.reads(name, group)
+                else around.reads(drawn, group)
                 if site
                 else "",
                 backend_href=backend_edits(around, drawn, pool)
-                or around.reads(name, f"backend:{pool}")
+                or around.reads(drawn, f"backend:{pool}")
                 if pool
                 else "",
                 lights=Lights(tuple(lamp for lamp in row.lamps if lamp.pool == pool), MOST_LAMPS),
@@ -571,4 +575,5 @@ def opened(
         form=drawn.form,
         also=_also(drawn),
         beyond=beyond,
+        of=drawn.said,
     )

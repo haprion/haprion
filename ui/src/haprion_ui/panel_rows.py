@@ -629,11 +629,15 @@ class Surroundings:
 
         return f"{self.page(name)}/edit?{urlencode({**where, 'back': self.back(name)})}"
 
-    def reads(self, name: str, part: str) -> str:
-        """The settings of one part, to be read: where there is no editor to lead to."""
+    def reads(self, drawn: Drawn, part: str) -> str:
+        """The settings of one part, to be read: where there is no editor to lead to.
 
-        asked = {**({"time": self.time} if self.time else {}), "part": part}
-        return f"/panel/{self.cluster}/{name}/settings?{urlencode(asked)}"
+        With what is drawn, as *Next* stands still under its reader: the page
+        that is opened can then say that it has other settings by now.
+        """
+
+        asked = {**({"time": self.time} if self.time else {}), "part": part, "of": drawn.said}
+        return f"/panel/{self.cluster}/{drawn.versions.shown.name}/settings?{urlencode(asked)}"
 
 
 def digest(*parts: object) -> str:
@@ -743,6 +747,12 @@ class Drawn:
             sentence(self.saved, SAVED),
             sentence(self.drafted, DRAFT),
         )
+
+    @property
+    def said(self) -> str:
+        """Of what can be read of it, and not of how far it has come."""
+
+        return digest(self.versions.shown.document, self.vip_tls, *self.reached)
 
     @property
     def settings(self) -> str:

@@ -2,7 +2,7 @@
 {% from "_back.html" import back_button %}
 {% set asked = panel.asked %}
 {% set then = panel.racks[0].then if asked.back else none %}
-{% block title %}{{ name }} · {{ cards[0].title }} · Haprion{% endblock %}
+{% block title %}{{ name }}{% if cards %} · {{ cards[0].title }}{% endif %} · Haprion{% endblock %}
 {# One part of an open proxy, to be read: opened in the drawer, and a page of its own without script. #}
 {% block content %}
 <section class="page-heading" data-place="Panel"><div class="heading-title">{{ back_button(asked.address, name) }}<h1>{{ name }}{% if then %} · {{ then.version }}{% endif %}</h1><span>{{ cluster }}</span></div></section>

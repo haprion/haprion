@@ -9,7 +9,8 @@
 {% set refused = result.refused_routes if (submitted is defined and submitted and result is defined and result.problem) else () %}
 {% macro route_card(route, names, open=False, problem='') %}
 {% set redirect = route.to == 'redirect' %}
-{% set key = 'route:' ~ route.match ~ ':' ~ route.path %}
+{# As the cable names it: without the slash a document may end its path with. #}
+{% set key = 'route:' ~ route.match ~ ':' ~ (route.path.rstrip('/') or '/') %}
 <details class="rule-card"{% if open or (route.path and open_group == key) %} open{% endif %} data-route data-group="{{ key }}">
   <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-route-title>{{ route.path or 'New route' }}</span>{% if problem %}<span class="status-badge status-badge-critical">{{ 'Redirect loop' if 'redirect loop' in problem else 'Refused' }}</span>{% endif %}<span class="form-group-summary" data-route-summary>{{ route.summary }}</span></summary>
   <div class="form-grid">

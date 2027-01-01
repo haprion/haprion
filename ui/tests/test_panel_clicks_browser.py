@@ -85,7 +85,14 @@ class EveryControlDoesSomething(PanelBrowserCase):
     def _answer(self, route: Any) -> None:
         asked = route.request
         if not self.pressing:
-            super()._answer(route)
+            #
+            # What a press sends may be told of only when the test has gone on:
+            # nothing is ever saved here, so it goes no further then either.
+            #
+            if asked.method == "GET":
+                super()._answer(route)
+            else:
+                route.abort("aborted")
             return
         path = asked.url.removeprefix(SITE)
         self.heard.append(f"{asked.method} {path}")

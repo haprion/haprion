@@ -145,13 +145,16 @@ class FakeBmc:
                     self._answer(status, document)
                 elif self.path == "/redfish/v1/Managers/1/Actions/Manager.Reset":
                     bmc.reset_body = json.loads(body)
+                    #
+                    # Before the answer: a client that does not wait reads the
+                    # certificate at once, and would be served the old one.
+                    #
+                    bmc.restart()
                     if bmc.drop_reset:
-                        bmc.restart()
                         self.close_connection = True
                         self.request.close()
                         return
                     self._answer(200, {})
-                    bmc.restart()
                 else:
                     self._answer(404, {"error": {"message": "no such action"}})
 

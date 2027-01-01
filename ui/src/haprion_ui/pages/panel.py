@@ -373,13 +373,8 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
     moved = bool(was) and was != (opened.of if opened else "")
     if not cards and not moved:
         raise HTTPException(status_code=404)
-    boxes, beyond = (opened.boxes, opened.beyond) if opened else ((), ())
     marked = {card.kind for card in cards} | {line.kind for card in cards for line in card.lines}
     marked.discard("")
-    #
-    # Of what no row here shows, such as the address saved for a server's name.
-    #
-    changed = next((box.module.changed for box in boxes if box.module.key == part), "")
     notes = (
         MOVED if moved else "",
         rack.problem
@@ -389,8 +384,7 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
         else ""
         if cards
         else "This part is not there any more.",
-        "" if marked else changed,
-        *beyond,
+        *(opened.beyond if opened else ()),
     )
     return TEMPLATES.TemplateResponse(
         request,

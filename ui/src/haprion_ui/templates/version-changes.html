@@ -17,7 +17,7 @@
   </header>
   {% if alone %}<p class="version-changes-more"><a class="text-link" href="/history/{{ cluster.cluster }}/versions/{{ version.expected_commit }}"{% if first == 'panel' %} data-drawer{% endif %}>All of {{ version.version }}</a></p>{% endif %}
   {% if alone and not settings.rows %}
-  <p class="table-note">This version did not change the proxy.</p>
+  <p class="table-note">No setting of this proxy was changed.</p>
   {% elif changes is none or not changes.files and not alone %}
   {% include "_diff-files.html" %}
   {% else %}

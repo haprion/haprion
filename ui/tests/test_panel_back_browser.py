@@ -191,7 +191,7 @@ class StepsBack(PanelBrowserCase):
         page = self.open("/panel/alpha/shop?time=-1")
         page.click("#cluster-alpha >> text=Diff")
         drawer = page.locator(".frame-drawer")
-        drawer.get_by_text("This version did not change the proxy.").wait_for()
+        drawer.get_by_text("No setting of this proxy was changed.").wait_for()
         said = self.turned(page, "-2", "v3")
         self.assertIn("Rate limit", said)
         self.turned(page, "-1", "v4")

@@ -193,7 +193,7 @@ class ThePage(LoginTestCase):
 
         for nobody in ("none", "<b>x</b>", "Cluster-x"):
             text = self.page(f"{path}?proxy={nobody}", kept=kept)[0].text
-            self.assertIn("This version did not change the proxy.", text)
+            self.assertIn("No setting of this proxy was changed.", text)
             self.assertNotIn("setting-table", text)
             self.assertIn(every, text)
             self.assertNotIn(f"{nobody} ", text)

@@ -226,6 +226,14 @@ class SettingsToBeRead(PanelTestCase):
         said = self.read(client, self.links(client, "/panel/alpha/database?time=-1")["to-0"][0])
         self.assertIn("PROXY protocol Off → On", said)
 
+    def test_what_the_network_changed_for_it_is_marked_too(self) -> None:
+        self.alpha.vip[5], self.alpha.tls[5] = "192.0.2.99", "modern"
+        client = self.open()
+        said = self.read(client, "/panel/alpha/shop/settings?time=-1&part=frontend")
+        self.assertIn("VIP Default — main, 192.0.2.99 → Default — main, 192.0.2.20", said)
+        self.assertIn("Use VIP settings — TLS 1.3 only → Use VIP settings — TLS 1.2 and 1.3", said)
+        self.assertIn("differs from Now", said)
+
     def test_what_is_not_there_is_not_found(self) -> None:
         client = self.open()
         for address in (

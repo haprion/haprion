@@ -351,7 +351,11 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
-    asked = panel.asked(request.query_params.multi_items(), (cluster, name))
+    #
+    # Its time and nothing else: a filter in the address is not this page's.
+    #
+    time = panel.asked(request.query_params.multi_items()).time
+    asked = panel.Asked(time=time, proxy=(cluster, name))
     context = panel_context(request, config, session, asked)
     #
     # Of the cable itself, as it is drawn now. Opened from one that was drawn

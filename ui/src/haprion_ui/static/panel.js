@@ -79,6 +79,36 @@
   };
 
   //
+  // What is only to be known is said for a while and then goes by itself, once
+  // it has been looked at for that long: not in a hidden tab, and not from under
+  // the pointer or the keyboard. A job that failed stands until it is answered,
+  // and so does what there is something to press for: the new rows, with the
+  // version they are of, and another release.
+  //
+  const BRIEFLY = 12_000;
+  const passing = (lines) =>
+    ["done", "vip", "since", ...(lines.has("rows") ? [] : ["version", "touches"])].filter((kind) => lines.has(kind));
+  const leaving = new Map();
+  const stay = (cluster) => {
+    window.clearTimeout(leaving.get(cluster));
+    leaving.delete(cluster);
+  };
+  const pass = () => {
+    news.forEach((lines, cluster) => {
+      if (!passing(lines).length || document.hidden) stay(cluster);
+      else if (!leaving.has(cluster)) leaving.set(cluster, window.setTimeout(() => passed(cluster), BRIEFLY));
+    });
+  };
+  const passed = (cluster) => {
+    stay(cluster);
+    const lines = said(cluster);
+    const line = document.querySelector(`[data-panel-news-of="${CSS.escape(cluster)}"]`);
+    if (!line?.matches(":hover, :focus-within")) passing(lines).forEach((kind) => lines.delete(kind));
+    tell();
+    keep();
+  };
+
+  //
   // What happened to a cluster between two answers.
   //
   const observe = (fresh) => {
@@ -101,7 +131,14 @@
     if (now.holder && before.holder && now.holder !== before.holder) {
       lines.set("vip", `the VIP moved from ${before.holder} to ${now.holder}, which runs ${fresh.dataset.holderRuns}`);
     }
-    if (now.ended && now.ended !== before.ended) lines.set("job", fresh.dataset.endedSaid);
+    if (now.ended && now.ended !== before.ended) {
+      const well = "endedWell" in fresh.dataset;
+      // One that failed stands beside the one that came after it; and a second one
+      // that is done is said as long as the first, in the same words.
+      lines.delete("done");
+      lines.set(well ? "done" : "job", fresh.dataset.endedSaid);
+      stay(cluster);
+    }
   };
 
   //
@@ -335,10 +372,15 @@
         .map(([kind, one]) => (kind === "version" ? one + (lines.get("touches") || "") : one))
         .join(" · ");
       const [, text, button] = line.children;
-      if (text.textContent !== words) text.textContent = words;
+      if (text.textContent !== words) {
+        text.textContent = words;
+        // Something else is said now, and has not been read yet.
+        stay(cluster);
+      }
       const does = lines.has("rows") ? "Show" : lines.has("release") ? "Reload" : "OK";
       if (button.textContent !== does) button.textContent = does;
     });
+    pass();
   };
 
   //
@@ -474,6 +516,7 @@
     const fresh = newest.get(cluster);
     const here = rackIn(document, cluster);
     news.delete(cluster);
+    stay(cluster);
     document.querySelector(`[data-panel-news-of="${CSS.escape(cluster)}"]`)?.remove();
     if (fresh && here) {
       turning(() => standing(() => {
@@ -832,6 +875,7 @@
     }
   });
   document.addEventListener("visibilitychange", () => {
+    pass();
     if (!document.hidden && interval()) later(0);
   });
 

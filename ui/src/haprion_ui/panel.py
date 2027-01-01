@@ -525,6 +525,7 @@ class Rack:
     holder_runs: str
     ended: str
     ended_said: str
+    ended_well: bool
     settings: str
     #
     # *Next* while the newest version is not known. What stands on the page is then left there.
@@ -945,7 +946,7 @@ def rack(
         if then
         else _source(reading, served, latest, following=following)
     )
-    ended, ended_said = _ended(reading.recent)
+    ended, ended_said, ended_well = _ended(reading.recent)
     deploy, deploy_title = ("", "") if then else deploy_said(state)
     action, action_href, due = _action(reading, latest, editable=editable, writes=writes)
     return Rack(
@@ -978,6 +979,7 @@ def rack(
         holder_runs=version_name(served.version) if served else "",
         ended=ended,
         ended_said=ended_said,
+        ended_well=ended_well,
         busy=reading.cluster in jobs.in_flight(reading.recent, writes=writes),
         unread=following and bool(reading.unread),
         settings=digest(
@@ -1174,8 +1176,8 @@ def _action(
     return "", "", False
 
 
-def _ended(recent: Sequence[Job]) -> tuple[str, str]:
-    """The newest publish or deploy that ended, and how: what the page says once, when it changes."""
+def _ended(recent: Sequence[Job]) -> tuple[str, str, bool]:
+    """The newest publish or deploy that ended, how, and whether it did what was asked: said once, when it changes."""
 
     job = next(
         (
@@ -1186,12 +1188,12 @@ def _ended(recent: Sequence[Job]) -> tuple[str, str]:
         None,
     )
     if job is None:
-        return "", ""
+        return "", "", False
     if job.state != "done":
-        return str(job.id), jobs.failure_label(job)
+        return str(job.id), jobs.failure_label(job), False
     names = jobs.action_names(job)
     label = names[0] if names else jobs.OPERATION_LABELS.get(job.operation, job.operation)
-    return str(job.id), f"{label}: done"
+    return str(job.id), f"{label}: done", True
 
 
 @dataclass(frozen=True, slots=True)

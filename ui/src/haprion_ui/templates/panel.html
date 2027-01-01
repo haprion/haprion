@@ -52,7 +52,7 @@
 
   <div class="panel-racks" data-panel-racks>
     {% for rack in panel.racks %}
-    <section id="cluster-{{ rack.cluster }}" class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}"{% if rack.newest_mine %} data-newest-mine{% endif %}{% if rack.opened %} data-stored="{{ rack.opened.stored }}"{% endif %} data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}" data-settings="{{ rack.settings }}" data-pages="{{ rack.pages }}"{% if rack.unread %} data-unread{% endif %}>
+    <section id="cluster-{{ rack.cluster }}" class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}"{% if rack.newest_mine %} data-newest-mine{% endif %}{% if rack.opened %} data-stored="{{ rack.opened.stored }}"{% endif %} data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}"{% if rack.ended_well %} data-ended-well{% endif %} data-settings="{{ rack.settings }}" data-pages="{{ rack.pages }}"{% if rack.unread %} data-unread{% endif %}>
       <header class="panel-rack-head" data-panel-live="head">
         <h2><a href="/clusters/{{ rack.cluster }}/facts" data-drawer>{{ rack.cluster }}</a></h2>
         <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>

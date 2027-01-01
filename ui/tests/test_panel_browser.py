@@ -507,6 +507,111 @@ class PanelInABrowser(PanelBrowserCase):
         self.assertIn("v6", self.head(page))
         self.assertIn("Deploy configuration: done", self.news(page)["alpha"])
 
+    # - News that goes by itself ------------------------------------------------
+
+    def told(self, state: str) -> Any:
+        """A page whose job has just ended, on a clock of the test's own."""
+
+        page = self.window()
+        page.clock.install()
+        page.goto(f"{SITE}/panel?time=next")
+        page.wait_for_selector("[data-panel-row]")
+        self.alpha.job(state)
+        self.poll(page)
+        return page
+
+    def hide(self, page: Any, hidden: bool) -> None:
+        page.evaluate(
+            "(hidden) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });"
+            " document.dispatchEvent(new Event('visibilitychange')); }",
+            hidden,
+        )
+
+    def test_a_job_that_is_done_is_said_for_twelve_seconds(self) -> None:
+        page = self.told("done")
+        page.clock.run_for(10_000)
+        self.assertEqual(self.news(page), {"alpha": "Deploy configuration: done"})
+        page.clock.run_for(3_000)
+        self.assertEqual(self.news(page), {})
+        page.reload()
+        page.wait_for_selector("[data-panel-row]")
+        self.assertEqual(self.news(page), {})
+
+    def test_a_job_that_failed_stands_until_it_is_answered(self) -> None:
+        page = self.told("failed")
+        self.nodes((5, False), (5, True))
+        self.poll(page)
+        self.assertIn("the VIP moved", self.news(page)["alpha"])
+        page.clock.run_for(60_000)
+        self.assertEqual(self.news(page), {"alpha": "Deploy failed"})
+        page.click("[data-panel-show=alpha]")
+        self.assertEqual(self.news(page), {})
+
+    def test_a_job_that_failed_is_not_taken_away_by_one_that_is_done(self) -> None:
+        page = self.told("failed")
+        self.alpha.job("done")
+        self.poll(page)
+        self.assertEqual(self.news(page), {"alpha": "Deploy failed · Deploy configuration: done"})
+        page.clock.run_for(13_000)
+        self.assertEqual(self.news(page), {"alpha": "Deploy failed"})
+
+    def test_a_second_job_that_is_done_is_said_as_long_as_the_first(self) -> None:
+        page = self.told("done")
+        page.clock.run_for(10_000)
+        self.alpha.job("done")
+        self.poll(page)
+        page.clock.run_for(10_000)
+        self.assertEqual(self.news(page), {"alpha": "Deploy configuration: done"})
+        page.clock.run_for(3_000)
+        self.assertEqual(self.news(page), {})
+
+    def test_what_is_said_later_is_said_as_long(self) -> None:
+        page = self.told("done")
+        page.clock.run_for(8_000)
+        self.nodes((5, False), (5, True))
+        self.poll(page)
+        page.clock.run_for(8_000)
+        self.assertIn("the VIP moved from node-a to node-b", self.news(page)["alpha"])
+        page.clock.run_for(5_000)
+        self.assertEqual(self.news(page), {})
+
+    def test_new_rows_and_their_version_stand_until_they_are_shown(self) -> None:
+        page = self.told("done")
+        self.alpha.publish("anna", app_10=document("app-10", extra=RESTRICTED))
+        self.poll(page)
+        self.assertIn("Deploy configuration: done", self.news(page)["alpha"])
+        page.clock.run_for(60_000)
+        said = self.news(page)["alpha"]
+        self.assertNotIn("done", said)
+        self.assertIn("v6, published by anna", said)
+        self.assertIn("changed: app-10", said)
+        self.assertEqual(page.locator("[data-panel-show=alpha]").inner_text(), "Show")
+
+    def test_done_waits_for_a_tab_that_is_looked_at(self) -> None:
+        page = self.told("done")
+        self.hide(page, True)
+        page.clock.run_for(60_000)
+        self.assertIn("alpha", self.news(page))
+        self.hide(page, False)
+        page.clock.run_for(8_000)
+        self.assertIn("alpha", self.news(page))
+        page.clock.run_for(4_000)
+        self.assertEqual(self.news(page), {})
+
+    def test_done_does_not_go_from_under_the_pointer_or_the_keyboard(self) -> None:
+        page = self.told("done")
+        button = page.locator("[data-panel-show=alpha]")
+        button.hover()
+        page.clock.run_for(40_000)
+        self.assertIn("alpha", self.news(page))
+        button.focus()
+        page.mouse.move(5, 300)
+        page.clock.run_for(40_000)
+        self.assertIn("alpha", self.news(page))
+        button.blur()
+        page.clock.run_for(13_000)
+        self.assertEqual(self.news(page), {})
+
     def test_the_versions_that_run_are_said_when_the_vip_moves(self) -> None:
         page = self.open("/panel")
         self.assertIn("v5 · node-a · VIP owner", self.head(page))

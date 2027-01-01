@@ -395,6 +395,8 @@ a link you send works for somebody who has the other one.
 
 *Now* follows the machines by itself. *Next* does not change under you. If somebody else publishes or saves while you
 have it open, the rows stay as they are and a line at the bottom says what happened. *Show* brings the new settings in.
+The line says other things too, such as a deploy that is done or a VIP that moved. Those go by themselves after about
+twelve seconds. A job that failed stays until you press *OK*, and new settings until you press *Show*.
 What you have open to read in the drawer follows the racks in the same way.
 
 **Reading a row.** A blue cable is a proxy that only some networks reach, and a sand-coloured one is open to everyone.

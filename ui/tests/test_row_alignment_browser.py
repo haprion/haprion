@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 from haprion_ui import features
 from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.templates import STATIC_DIRECTORY
+from tests.test_certificates import reading as certificate_reading
+from tests.test_certificates import registered, with_registry
 from tests.test_editor_page import SHOP, EditorTestCase
 from tests.test_login import LoginTestCase, configuration
 from tests.test_protection_review_page import AT, inventory
@@ -229,6 +231,41 @@ class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
                     self.assertLessEqual(card["below"], 0.6)
                     self.assertLessEqual(card["beside"], 0)
                     self.assertLessEqual(card["label"], 0)
+
+
+VIEWS = """() => {
+    const views = document.querySelector(".page-ranges");
+    const style = getComputedStyle(views.querySelector("a"));
+    const strip = views.closest(".page-ranges-sticky");
+    const box = views.getBoundingClientRect();
+    return {
+        text: style.fontSize, beside: style.paddingLeft, left: box.left, height: box.height,
+        under: strip.nextElementSibling.getBoundingClientRect().top - box.bottom,
+        over: box.top - document.querySelector(".page-heading").getBoundingClientRect().bottom,
+    };
+}"""
+
+
+class TheViewsOfAPageAreDrawnAlike(EditorTestCase):
+    """27-01-01: the views on Certificates and Events were smaller than on Proxies, and closer to what is below."""
+
+    def test_certificates_events_and_proxies(self) -> None:
+        reading = with_registry(certificate_reading(), registered())
+        with (
+            mock.patch("haprion_ui.db.cluster_certificates", return_value=[reading]),
+            mock.patch("haprion_ui.db.recent_jobs", return_value=[]),
+        ):
+            client = self.editor()
+            pages = {path: client.get(path).text for path in ("/proxies", "/certificates", "/jobs")}
+        for width in (1280, 390):
+            drawn = {path: measured(page, VIEWS, width) for path, page in pages.items()}
+            for path in ("/certificates", "/jobs"):
+                with self.subTest(path=path, width=width):
+                    if width == 390:
+                        for name in ("text", "beside"):
+                            self.assertEqual(drawn[path][name], drawn["/proxies"][name])
+                    else:
+                        self.assertEqual(drawn[path], drawn["/proxies"])
 
 
 CELLS = """() => Array.from(

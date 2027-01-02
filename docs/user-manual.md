@@ -371,6 +371,24 @@ browser remembers what you chose, and signing in opens that view. The change kee
 page, proxy, filter and draft. Unsaved work in a form is asked about first. A page has the same address in both views, so
 a link you send works for somebody who has the other one.
 
+A new installation opens in the classic view, and so does a browser that has not been used with Haprion before: the
+choice belongs to the browser, not to the account or the installation.
+
+**When to use which.** Use the one you like best. These are the times when it can be worth changing:
+
+| You want to | View |
+|---|---|
+| see how every proxy is protected, and find the one that lacks something | panel |
+| find the proxies that are open to everyone or have no WAF, in every cluster | panel |
+| see what the next publish changes, or what ran one, two or three versions ago | panel |
+| change a proxy, publish it and deploy it without leaving the page | panel |
+| see one request drawn as its way from the client to the server | panel, *Logs* |
+| see every cluster's nodes, their state and version, and its processor and memory on one page | classic, *Dashboard* |
+| compare exact values side by side: ports, source addresses, how many servers are up | classic, *Proxies* |
+| sort proxies by protocol, or count those made in Haprion and those written by hand | classic, *Proxies* |
+| work in a window narrower than 1200 pixels | classic |
+| follow this manual step by step; most of it names the classic view's pages | classic |
+
 **Where things are.** The menu has five places:
 
 | Place | What is there |
@@ -6088,8 +6106,8 @@ reading the exporter does not see them.
 ### Getting started
 
 A new installation's dashboard shows an admin a *Getting started* list: what is still to set up, one line
-each, with the page that does it. A line is ticked when the installation shows it done, never by being
-pressed:
+each, with the page that does it. In [the panel](#the-panel) the same list is under the racks. A line is ticked
+when the installation shows it done, never by being pressed:
 
 - *Nodes and a cluster*: a cluster whose VIP a node holds;
 - *TLS and source address*: a TLS profile chosen on every VIP;
@@ -6106,8 +6124,8 @@ step, and **Continue** opens it. Once the first node has joined, **Continue** op
 is optional, and *Deploy*'s **Back** returns to it.
 
 *Hide getting started* removes the list for the whole installation. For seven days after that,
-*Show getting started* beside *Clusters* brings it back; then that button goes too. The audit record says
-who did either.
+*Show getting started*, beside *Clusters* or under the racks, brings it back; then that button goes too. The
+audit record says who did either.
 
 ### Needs attention, and external monitoring
 

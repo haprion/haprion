@@ -77,6 +77,27 @@ much traffic passes, and what needs attention.
 
 <img src="docs/images/screenshot-dashboard-dark.png" width="900" alt="The dashboard: two clusters with two nodes each, the node holding the virtual address marked as owner, traffic figures per cluster, and what needs attention.">
 
+**Two views.** The interface has two looks, and everything can be done in both. The *classic* view is the one you
+start in: a dashboard and a page for each subject, with tables. The *panel* draws every proxy as a cable, from the
+name visitors ask for, through its protection, to the servers behind it. An empty slot is protection that is not
+used. Here are the same thirteen proxies, first in the panel and then in the classic list:
+
+<img src="docs/images/screenshot-panel-dark.png" width="900" alt="The panel: two clusters drawn as racks, a row for each proxy with its address, TLS, access, WAF, dynamic blocking and limits, its backend, and a lamp for each server; one proxy has a server that is down.">
+
+<img src="docs/images/screenshot-proxies-dark.png" width="900" alt="The classic list of the same proxies: a table for each cluster with protocol, hostnames and ports, virtual address and source, servers that are up, and who created it.">
+
+| Use the panel to | Use the classic view to |
+|---|---|
+| see how every proxy is protected, and which ones lack something | read exact values in columns: ports, source addresses, how many servers are up |
+| see what the next publish changes, or what ran up to three versions ago | see every cluster's nodes, versions, processor and memory at a glance, on the dashboard |
+| change a proxy, publish it and deploy it without leaving the page | count and sort proxies by protocol, or by whether they were made here or by hand |
+| find what is open to everyone or has no WAF, in every cluster at once | work in a narrow window or on a small screen |
+
+One button at the top right changes view, as often as you like, and you stay on the same page or proxy. In the
+panel, *Next* shows a saved change before it is published, framed in yellow:
+
+<img src="docs/images/screenshot-panel-next-dark.png" width="900" alt="One proxy opened in the panel: its front, access, WAF, dynamic blocking and limits as boxes along a cable to three servers; the limit is framed in yellow, because it is saved as 400 requests per 10 seconds but still runs as 200.">
+
 **A proxy is a form.** Hostnames, certificate, servers and health check. Haprion writes the HAProxy
 configuration from it.
 
